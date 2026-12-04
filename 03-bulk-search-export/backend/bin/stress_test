@@ -1,0 +1,115 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+ENV["RAILS_ENV"] ||= "test"
+require_relative "../config/environment"
+
+ROW_COUNT = (ENV["ROWS"] || 10_000).to_i
+ActiveRecord::Migration.maintain_test_schema!
+
+# Clean test tables for reproducible stress run
+AuditEvent.delete_all
+WebhookDelivery.delete_all
+BatchRow.delete_all
+Batch.delete_all
+
+engines = %w[google google_maps google_shopping]
+cities = ["Austin, Texas", "Seattle, Washington", "New York, NY", "Chicago, Illinois", "Denver, Colorado"]
+
+pre_id_disconnect_rows = (1..50).map { |i| format("row_%05d", i * 197) }
+stuck_processing_rows  = (1..50).map { |i| format("row_%05d", i * 193) }
+hard_fail_rows         = (1..100).map { |i| format("row_%05d", i * 97) }
+rate_limit_once_rows   = (1..100).map { |i| format("row_%05d", i * 89) }
+server_503_once_rows   = (1..100).map { |i| format("row_%05d", i * 83) }
+crash_row_id           = "row_00500"
+
+rows = Array.new(ROW_COUNT) do |idx|
+  n = idx + 1
+  {
+    caller_row_id: format("row_%05d", n),
+    engine: engines[idx % engines.size],
+    q: "keyword_#{n % 250}",
+    location: cities[idx % cities.size]
+  }
+end
+
+simulator = SerpApi::Simulator.new(
+  total_searches_left: ROW_COUNT + 5_000,
+  account_rate_limit_per_hour: 50_000,
+  pre_id_disconnect_rows: pre_id_disconnect_rows,
+  stuck_processing_rows: stuck_processing_rows,
+  hard_fail_rows: hard_fail_rows,
+  rate_limit_once_rows: rate_limit_once_rows,
+  server_503_once_rows: server_503_once_rows,
+  polls_before_ready: 1
+)
+
+t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+batch = Batches::Creator.new(client: simulator).call(
+  name: "10k Fault-Injection Stress Batch",
+  rows: rows,
+  sla_processing_seconds: 60
+).batch
+t_ingest = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
+
+# Phase 1: Crash mid-batch right after persisting search_id on row_00500
+crashed = false
+begin
+  Batches::Dispatcher.new(
+    batch: batch,
+    client: simulator,
+    crash_after_persist_row_ids: [crash_row_id],
+    max_poll_rounds: 1
+  ).run!
+rescue Batches::Dispatcher::SimulatedWorkerCrash
+  crashed = true
+end
+
+# Phase 2: Fresh worker resumes via Archive API and drains remaining rows
+base_time = Time.current
+ticks = 0
+t_dispatch_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+Batches::Dispatcher.new(
+  batch: batch.reload,
+  client: simulator,
+  max_poll_rounds: 3,
+  clock: -> { (ticks += 1) > (ROW_COUNT * 2 + 500) ? base_time + 120 : base_time }
+).run!
+t_dispatch = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t_dispatch_start
+
+# Phase 3: Constant-memory streaming CSV export across all 10,000 rows
+t_export_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+csv_bytes = 0
+csv_lines = 0
+Exports::Streamer.new(scope: batch.batch_rows, format: "csv").each_chunk do |chunk|
+  csv_bytes += chunk.bytesize
+  csv_lines += chunk.count("\n")
+end
+t_export = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t_export_start
+
+counts = batch.reload.summary_counts
+max_submits_per_row = simulator.all_submission_counts.values.max
+duplicate_billed_rows = simulator.all_submission_counts.count { |_k, v| v > 1 }
+
+puts "=============================================================="
+puts "SerpApi Native Bulk Search & Export — #{ROW_COUNT}-Row Stress Report"
+puts "=============================================================="
+puts format("Ingest time (%d rows):          %.2fs", ROW_COUNT, t_ingest)
+puts format("Crash + Recovery + Poll time:   %.2fs (%.0f rows/sec)", t_dispatch, ROW_COUNT / t_dispatch)
+puts format("Streaming CSV Export time:      %.2fs (%d lines, %.2f MB)", t_export, csv_lines, csv_bytes / 1_048_576.0)
+puts "--------------------------------------------------------------"
+puts "Batch status:                   #{batch.status}"
+puts "Worker crash triggered on:      #{crash_row_id} (crashed=#{crashed}, submits=#{simulator.submission_count_for(crash_row_id)})"
+puts "Succeeded rows:                 #{counts['succeeded']}"
+puts "Needs Review (pre-ID drop):     #{counts['needs_review']}"
+puts "Stuck SLA (#4227 >24h sim):     #{counts['stuck_sla']}"
+puts "Failed (hard search error):     #{counts['failed']}"
+puts "Max upstream submits per row:   #{max_submits_per_row}"
+puts "Duplicate-billed rows:          #{duplicate_billed_rows}"
+puts "=============================================================="
+
+unless crashed && duplicate_billed_rows.zero? && max_submits_per_row == 1 && counts["terminal_rows"] == ROW_COUNT
+  abort "STRESS INVARIANT FAILED!"
+end
+
+puts "ALL CREDIT-SAFETY & RECOVERY INVARIANTS PASSED (#{ROW_COUNT}/#{ROW_COUNT} rows)."

@@ -1,0 +1,58 @@
+{
+  "search_metadata": {
+    "id": "674d1a2b3c4e5f60718293a4",
+    "status": "Success",
+    "json_endpoint": "https://serpapi.com/search.json?engine=doordash_store&store_id=145565"
+  },
+  "search_parameters": {
+    "engine": "doordash_store",
+    "store_id": "145565"
+  },
+  "place_results": {
+    "title": "Junior's Restaurant & Bakery",
+    "store_id": "145565",
+    "address": "386 Flatbush Ave Ext, Brooklyn, NY 11201",
+    "phone_number": "+17188525257",
+    "rating": 4.6,
+    "reviews_count": 1420,
+    "gps_coordinates": {
+      "latitude": 40.6901,
+      "longitude": -73.9818
+    },
+    "menus": [
+      {
+        "id": "menu_dinner_1",
+        "title": "Dinner Menu"
+      }
+    ],
+    "menu_sections": [
+      {
+        "title": "Featured Items",
+        "menu_items": [
+          {
+            "item_id": "2762157",
+            "title": "Pastrami on Rye",
+            "link": "https://www.doordash.com/store/145565/item/2762157",
+            "description": "Hot pastrami piled high on fresh Jewish rye bread.",
+            "price": "$26.50",
+            "extracted_price": 26.5,
+            "rating": 4.8
+          }
+        ]
+      },
+      {
+        "title": "Desserts",
+        "menu_items": [
+          {
+            "item_id": "2762199",
+            "title": "Original New York Cheesecake",
+            "link": "https://www.doordash.com/store/145565/item/2762199",
+            "description": "World famous plain cheesecake slice.",
+            "price": "$11.95",
+            "extracted_price": 11.95
+          }
+        ]
+      }
+    ]
+  }
+}

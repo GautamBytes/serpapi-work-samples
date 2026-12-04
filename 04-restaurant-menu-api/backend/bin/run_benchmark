@@ -1,0 +1,38 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+ENV["RAILS_ENV"] ||= "test"
+require_relative "../config/environment"
+
+t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+report = Evaluation::BenchmarkRunner.run
+elapsed_ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000.0
+s = report[:summary]
+
+puts "=================================================================="
+puts "SerpApi Native Restaurant Menu API (#1771) — Local Fixture Benchmark"
+puts "=================================================================="
+puts format("Cases evaluated:                %d (%d real-HTML-backed + %d synthetic fixtures)",
+            s[:restaurants_evaluated], s[:real_html_backed_cases], s[:synthetic_fixture_cases])
+puts format("Cases passed:                   %d / %d (%.1f%%)", s[:cases_passed], s[:restaurants_evaluated], s[:pass_rate_pct])
+puts format("Wrong cross-branch merges:      %d", s[:wrong_merges])
+puts format("Expected-price assertion mismatches: %d (checked against fixture assertions, not live restaurant audits)", s[:wrong_prices])
+puts format("Cross-branch traps rejected:    %d / %d (%.1f%%)",
+            s[:actual_cross_branch_rejections], s[:expected_cross_branch_rejections], s[:cross_branch_rejection_rate_pct])
+puts format("Same-context conflicts abstained: %d / %d (%.1f%%)",
+            s[:actual_abstentions], s[:expected_abstentions], s[:abstention_rate_pct])
+puts format("Partial-refresh replays passed: %d / %d (%.1f%%, incl. same-item-count case; price changes: %d)",
+            s[:partial_refresh_preserved_ok], s[:partial_refresh_cases], s[:partial_refresh_pass_rate_pct], s[:verified_price_changes_tracked])
+puts format("Synthetic markup fixture delta: avg +%.1f%% (range +%.1f%% to +%.1f%% across %d synthetic pairs)",
+            s[:synthetic_fixture_markup_avg_pct], s[:synthetic_fixture_markup_min_pct], s[:synthetic_fixture_markup_max_pct], s[:synthetic_markup_pairs_measured])
+puts "  Note: #{s[:data_provenance_note]}"
+puts format("Total evaluation runtime:       %.1f ms", elapsed_ms)
+puts "=================================================================="
+
+failed = report[:cases].reject { |c| c[:passed] }
+unless failed.empty?
+  failed.each { |c| puts "FAIL #{c[:id]}: #{c[:errors].join('; ')}" }
+  abort "BENCHMARK FAILED!"
+end
+
+puts "ALL #{s[:cases_passed]}/#{s[:restaurants_evaluated]} LOCAL BENCHMARK CASES PASSED."

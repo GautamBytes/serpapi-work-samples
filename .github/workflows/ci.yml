@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  challenge-01-rspec:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 01-google-weather-organic-conflict
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          working-directory: 01-google-weather-organic-conflict
+      - run: bundle exec rspec
+
+  challenge-02-rspec:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 02-ai-overview-top-stories-parser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          working-directory: 02-ai-overview-top-stories-parser
+      - run: bundle exec rspec
+
+  bulk-search-rspec:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 03-bulk-search-export/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          working-directory: 03-bulk-search-export/backend
+      - name: Migrate test DB
+        env:
+          RAILS_ENV: test
+        run: bundle exec rake db:migrate
+      - run: bundle exec rspec
+
+  bulk-search-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 03-bulk-search-export/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: 03-bulk-search-export/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  restaurant-menu-rspec:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 04-restaurant-menu-api/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          working-directory: 04-restaurant-menu-api/backend
+      - name: Migrate test DB
+        env:
+          RAILS_ENV: test
+        run: bundle exec rake db:migrate
+      - run: bundle exec rspec
+      - run: bundle exec ruby bin/run_benchmark
+
+  restaurant-menu-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 04-restaurant-menu-api/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: 04-restaurant-menu-api/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

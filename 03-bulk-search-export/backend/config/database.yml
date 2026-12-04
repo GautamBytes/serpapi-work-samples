@@ -1,0 +1,21 @@
+default: &default
+  adapter: sqlite3
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS", 16) %>
+  timeout: 15000
+  pragmas:
+    journal_mode: wal
+    synchronous: normal
+    busy_timeout: 15000
+    foreign_keys: on
+
+development:
+  <<: *default
+  database: <%= ENV.fetch("DATABASE_PATH", "storage/development.sqlite3") %>
+
+test:
+  <<: *default
+  database: storage/test.sqlite3
+
+production:
+  <<: *default
+  database: <%= ENV.fetch("DATABASE_PATH", "storage/production.sqlite3") %>

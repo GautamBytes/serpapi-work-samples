@@ -1,0 +1,35 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../config/environment"
+
+api_key = ENV["SERPAPI_API_KEY"]
+abort "Set SERPAPI_API_KEY to run a live multi-engine batch." if api_key.to_s.strip.empty?
+
+rows = [
+  { caller_row_id: "live_01", engine: "google", q: "best tacos", location: "Austin, Texas" },
+  { caller_row_id: "live_02", engine: "google_maps", q: "coffee shop", location: "Austin, Texas" },
+  { caller_row_id: "live_03", engine: "google_shopping", q: "mechanical keyboard", location: "Austin, Texas" },
+  { caller_row_id: "live_04", engine: "google", q: "emergency plumber", location: "Seattle, Washington" },
+  { caller_row_id: "live_05", engine: "google", q: "best ramen", location: "Denver, Colorado" }
+]
+
+client = SerpApi::Client.new(api_key: api_key)
+puts "Account preflight: #{client.account.slice('plan_name', 'total_searches_left', 'account_rate_limit_per_hour')}"
+
+batch = Batches::Creator.new(client: client).call(
+  name: "Live Multi-Engine Verification Batch",
+  rows: rows,
+  mode: "live",
+  sla_processing_seconds: 300
+).batch
+
+Batches::Dispatcher.new(
+  batch: batch,
+  client: client,
+  poll_interval_seconds: 1.5,
+  max_poll_rounds: 30
+).run!
+
+puts "Batch #{batch.public_id} finished with status=#{batch.reload.status}"
+puts "Counts: #{batch.summary_counts}"

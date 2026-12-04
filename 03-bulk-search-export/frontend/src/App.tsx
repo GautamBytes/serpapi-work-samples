@@ -1,0 +1,782 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Download,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  Zap,
+} from "lucide-react";
+import {
+  AccountInfo,
+  AuditEventItem,
+  BatchRowItem,
+  BatchSummary,
+  WebhookDeliveryItem,
+  createBatch,
+  downloadExport,
+  fetchAccount,
+  fetchAuditEvents,
+  fetchBatchRows,
+  fetchWebhooks,
+  listBatches,
+  replayWebhook,
+  resolveRow,
+  runBatch,
+  setAppAuthToken,
+  simulateCrashRecovery,
+} from "./api";
+
+const DEMO_CSV = `row_id,engine,q,location
+seo_01,google,emergency plumber,Austin Texas
+seo_02,google_maps,coffee roaster,Austin Texas
+seo_03,google_shopping,espresso grinder,Austin Texas
+seo_04,google,best tacos,Seattle Washington
+seo_05,google_maps,ramen restaurant,Seattle Washington
+seo_06,google_shopping,mechanical keyboard,Seattle Washington
+seo_07,google,emergency plumber,Denver Colorado
+seo_08,google_maps,coffee roaster,Denver Colorado
+seo_09,google_shopping,running shoes,Denver Colorado
+seo_10,google,best tacos,Chicago Illinois
+seo_11,google_maps,ramen restaurant,Chicago Illinois
+seo_12,google,emergency dentist,Chicago Illinois
+seo_13,google_shopping,noise cancelling headphones,Austin Texas
+seo_14,google,solar installer,Austin Texas
+seo_15,google_maps,bakery,Seattle Washington
+seo_16,google,pediatric dentist,Denver Colorado
+seo_17,google_shopping,standing desk,Chicago Illinois
+seo_18,google,roofing contractor,Austin Texas
+seo_19,google,obscure local query,Chicago Illinois
+seo_20,google_maps,pizza restaurant,Denver Colorado`;
+
+export default function App() {
+  const [mode, setMode] = useState<"simulator" | "live">("simulator");
+  const [appToken, setAppToken] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [account, setAccount] = useState<AccountInfo | null>(null);
+  const [batches, setBatches] = useState<BatchSummary[]>([]);
+  const [selectedBatch, setSelectedBatch] = useState<BatchSummary | null>(null);
+
+  // Batch creation form
+  const [batchName, setBatchName] = useState("Multi-Engine SEO Agency Batch (20 rows)");
+  const [csvContent, setCsvContent] = useState(DEMO_CSV);
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  const [creditCap, setCreditCap] = useState("100");
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [injectFaults, setInjectFaults] = useState(true);
+
+  // Row inspector & filters (#125 + #65 cursor pagination)
+  const [rows, setRows] = useState<BatchRowItem[]>([]);
+  const [totalMatching, setTotalMatching] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [engineFilter, setEngineFilter] = useState("");
+  const [queryFilter, setQueryFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useState("");
+  const [activeTab, setActiveTab] = useState<"rows" | "audit" | "webhooks">("rows");
+  const [auditEvents, setAuditEvents] = useState<AuditEventItem[]>([]);
+  const [webhooks, setWebhooks] = useState<WebhookDeliveryItem[]>([]);
+
+  // Operator resolution state
+  const [resolvingRow, setResolvingRow] = useState<BatchRowItem | null>(null);
+  const [attachSearchId, setAttachSearchId] = useState("");
+  const [resolveReason, setResolveReason] = useState("");
+
+  // Feedback
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+
+  const loadAccount = useCallback(async () => {
+    try {
+      const res = await fetchAccount(mode, apiKey);
+      setAccount(res.account);
+    } catch (e) {
+      setAccount(null);
+      if (mode === "live") {
+        setBanner({ kind: "error", text: (e as Error).message });
+      }
+    }
+  }, [mode, apiKey]);
+
+  const loadBatches = useCallback(async () => {
+    try {
+      const res = await listBatches();
+      setBatches(res.batches);
+      if (!selectedBatch && res.batches.length > 0) {
+        setSelectedBatch(res.batches[0]);
+      }
+    } catch (e) {
+      setBanner({ kind: "error", text: (e as Error).message });
+    }
+  }, [selectedBatch]);
+
+  const loadRows = useCallback(
+    async (batchId: string, cursor: string | null = null, append = false) => {
+      try {
+        const res = await fetchBatchRows(batchId, {
+          status: statusFilter,
+          engine: engineFilter,
+          q: queryFilter,
+          location: locationFilter,
+          cursor,
+          limit: 20,
+        });
+        setRows((prev) => (append ? [...prev, ...res.rows] : res.rows));
+        setTotalMatching(res.total_matching);
+        setNextCursor(res.next_cursor);
+        setHasMore(res.has_more);
+      } catch (e) {
+        setBanner({ kind: "error", text: (e as Error).message });
+      }
+    },
+    [statusFilter, engineFilter, queryFilter, locationFilter]
+  );
+
+  const loadAudit = useCallback(async (batchId: string) => {
+    try {
+      const [auditRes, whRes] = await Promise.all([fetchAuditEvents(batchId), fetchWebhooks(batchId)]);
+      setAuditEvents(auditRes.audit_events);
+      setWebhooks(whRes.webhook_deliveries);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    setAppAuthToken(appToken);
+    loadAccount();
+    loadBatches();
+  }, [appToken, loadAccount, loadBatches]);
+
+  useEffect(() => {
+    if (selectedBatch) {
+      loadRows(selectedBatch.id, null, false);
+      loadAudit(selectedBatch.id);
+    }
+  }, [selectedBatch, loadRows, loadAudit]);
+
+  async function handleCreateBatch(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setBanner(null);
+    try {
+      const faultProfile =
+        mode === "simulator" && injectFaults
+          ? {
+              pre_id_disconnect_rows: ["seo_12"],
+              stuck_processing_rows: ["seo_16"],
+              rate_limit_once_rows: ["seo_03"],
+              server_503_once_rows: ["seo_04"],
+              hard_fail_rows: ["seo_19"],
+            }
+          : undefined;
+
+      const res = await createBatch(
+        {
+          name: batchName,
+          mode,
+          csv_content: csvContent,
+          credit_budget_limit: creditCap ? Number(creditCap) : undefined,
+          webhook_url: webhookUrl.trim() || undefined,
+          fault_profile: faultProfile,
+        },
+        apiKey,
+        idempotencyKey
+      );
+      setSelectedBatch(res.batch);
+      setBanner({
+        kind: "info",
+        text: res.created
+          ? `Created ${res.batch.id} (${res.batch.counts.total_rows} rows) after Account API preflight check.`
+          : `Idempotency hit: returned existing batch ${res.batch.id} without duplicating rows.`,
+      });
+      await loadBatches();
+      await loadAccount();
+    } catch (err) {
+      setBanner({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunBatch() {
+    if (!selectedBatch) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await runBatch(selectedBatch.id, apiKey);
+      setSelectedBatch(res.batch);
+      setBanner({
+        kind: "info",
+        text: `Batch ${res.batch.id} reached status '${res.batch.status}' (${res.batch.counts.succeeded} succeeded, ${res.batch.counts.needs_review} needs_review, ${res.batch.counts.stuck_sla} stuck_sla).`,
+      });
+      await loadBatches();
+      await loadRows(res.batch.id, null, false);
+      await loadAudit(res.batch.id);
+      await loadAccount();
+    } catch (err) {
+      setBanner({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCrashDemo() {
+    if (!selectedBatch) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await simulateCrashRecovery(selectedBatch.id, "seo_07");
+      setSelectedBatch(res.batch);
+      setBanner({
+        kind: "info",
+        text: `Worker crashed right after persisting search_id on '${res.crashed_on_row}', restarted, and recovered via free Archive API with EXACTLY ${res.upstream_submissions_for_crashed_row} upstream credit billed.`,
+      });
+      await loadBatches();
+      await loadRows(res.batch.id, null, false);
+      await loadAudit(res.batch.id);
+      await loadAccount();
+    } catch (err) {
+      setBanner({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResolve(action: "attach_search_id" | "approve_resubmit" | "mark_failed") {
+    if (!selectedBatch || !resolvingRow) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await resolveRow(selectedBatch.id, resolvingRow.caller_row_id, action, {
+        search_id: attachSearchId || undefined,
+        reason: resolveReason || undefined,
+      });
+      setSelectedBatch(res.batch);
+      setResolvingRow(null);
+      setAttachSearchId("");
+      setResolveReason("");
+      setBanner({
+        kind: "info",
+        text: `Resolved ${res.row.caller_row_id} via '${action}' -> status '${res.row.status}'. Click Run Batch to poll/dispatch updated rows.`,
+      });
+      await loadRows(selectedBatch.id, null, false);
+      await loadAudit(selectedBatch.id);
+    } catch (err) {
+      setBanner({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownloadExport(format: "csv" | "jsonl") {
+    if (!selectedBatch) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await downloadExport(
+        selectedBatch.id,
+        format,
+        {
+          status: statusFilter,
+          engine: engineFilter,
+          q: queryFilter,
+          location: locationFilter,
+        },
+        apiKey
+      );
+      setBanner({
+        kind: "info",
+        text: `Downloaded ${res.filename} (${res.sizeBytes.toLocaleString()} bytes)${format === "csv" ? " with formula-injection protection" : ""}.`,
+      });
+    } catch (err) {
+      setBanner({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-badge">S</div>
+          <div>
+            <h1>SerpApi — Native Bulk Search &amp; Export</h1>
+            <p className="subtitle">
+              First-party prototype for roadmap #65, #66, #685, #851, #125 &amp; #4227 · Rails 8 + SQLite WAL + React
+            </p>
+          </div>
+        </div>
+        <div className="topbar-controls">
+          <div className="mode-toggle">
+            <button
+              className={mode === "simulator" ? "active" : ""}
+              onClick={() => setMode("simulator")}
+              type="button"
+            >
+              Simulator
+            </button>
+            <button
+              className={mode === "live" ? "active" : ""}
+              onClick={() => setMode("live")}
+              type="button"
+            >
+              Live API
+            </button>
+          </div>
+          <input
+            type="password"
+            className="api-key-input"
+            placeholder="App Token (optional)"
+            aria-label="App Auth Token"
+            value={appToken}
+            onChange={(e) => setAppToken(e.target.value)}
+          />
+          {mode === "live" && (
+            <input
+              type="password"
+              className="api-key-input"
+              placeholder="SERPAPI_API_KEY"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+          )}
+          {account && (
+            <div className="quota-pill">
+              <Activity size={14} />
+              <span>
+                <strong>{account.total_searches_left?.toLocaleString()}</strong> credits left ·{" "}
+                {account.account_rate_limit_per_hour?.toLocaleString()}/hr
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {banner && (
+        <div className={`banner ${banner.kind}`}>
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)}>
+            ×
+          </button>
+        </div>
+      )}
+
+      <main className="grid">
+        <section className="card create-panel">
+          <h2>1. Submit Batch Manifest</h2>
+          <form onSubmit={handleCreateBatch}>
+            <label>
+              Batch Name
+              <input value={batchName} onChange={(e) => setBatchName(e.target.value)} required />
+            </label>
+            <div className="row-two">
+              <label>
+                Idempotency Key (optional)
+                <input
+                  placeholder="e.g. agency-run-2026-12-04"
+                  value={idempotencyKey}
+                  onChange={(e) => setIdempotencyKey(e.target.value)}
+                />
+              </label>
+              <label>
+                Credit Budget Cap
+                <input
+                  type="number"
+                  min={1}
+                  value={creditCap}
+                  onChange={(e) => setCreditCap(e.target.value)}
+                />
+              </label>
+            </div>
+            <label>
+              Completion Webhook URL (optional, HTTPS public host, HMAC-SHA256 signed)
+              <input
+                placeholder="https://hooks.example.com/serpapi"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+              />
+            </label>
+            {mode === "simulator" && (
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={injectFaults}
+                  onChange={(e) => setInjectFaults(e.target.checked)}
+                />
+                <span>
+                  Inject realistic SerpApi faults (429 on <code>seo_03</code>, 503 on <code>seo_04</code>, TCP drop on{" "}
+                  <code>seo_12</code>, #4227 stuck Processing on <code>seo_16</code>, error on <code>seo_19</code>)
+                </span>
+              </label>
+            )}
+            <label>
+              <span>
+                CSV Rows (<code>row_id,engine,q,location</code>)
+              </span>
+              <textarea
+                rows={8}
+                value={csvContent}
+                onChange={(e) => setCsvContent(e.target.value)}
+                spellCheck={false}
+              />
+            </label>
+            <button className="btn-primary" type="submit" disabled={busy}>
+              <Zap size={15} /> Create Batch (Account Preflight)
+            </button>
+          </form>
+
+          <div className="batch-list">
+            <h3>Recent Batches</h3>
+            {batches.length === 0 && <p className="muted">No batches yet. Create one above.</p>}
+            {batches.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className={`batch-item ${selectedBatch?.id === b.id ? "selected" : ""}`}
+                onClick={() => setSelectedBatch(b)}
+              >
+                <div className="batch-item-top">
+                  <strong>{b.name}</strong>
+                  <span className={`pill status-${b.status}`}>{b.status}</span>
+                </div>
+                <div className="batch-item-meta">
+                  <code>{b.id}</code> · {b.counts.succeeded}/{b.counts.total_rows} ok · {b.counts.upstream_submissions}{" "}
+                  submits
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="card inspector-panel">
+          {!selectedBatch ? (
+            <div className="empty-state">Create or select a batch to inspect rows, simulate crash recovery, and stream exports.</div>
+          ) : (
+            <>
+              <div className="inspector-header">
+                <div>
+                  <h2>{selectedBatch.name}</h2>
+                  <p className="muted">
+                    <code>{selectedBatch.id}</code> · mode: <strong>{selectedBatch.mode}</strong> · status:{" "}
+                    <span className={`pill status-${selectedBatch.status}`}>{selectedBatch.status}</span>
+                  </p>
+                </div>
+                <div className="actions">
+                  <button className="btn-primary" onClick={handleRunBatch} disabled={busy} type="button">
+                    <Play size={14} /> Run / Poll
+                  </button>
+                  {selectedBatch.mode === "simulator" && selectedBatch.counts.pending > 0 && (
+                    <button className="btn-warn" onClick={handleCrashDemo} disabled={busy} type="button">
+                      <RefreshCw size={14} /> Crash &amp; Archive Recover
+                    </button>
+                  )}
+                  <button
+                    className="btn-outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDownloadExport("csv")}
+                  >
+                    <Download size={14} /> Stream CSV
+                  </button>
+                  <button
+                    className="btn-outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDownloadExport("jsonl")}
+                  >
+                    <Download size={14} /> Stream JSONL
+                  </button>
+                </div>
+              </div>
+
+              <div className="kpi-grid">
+                <div className="kpi ok">
+                  <CheckCircle2 size={16} />
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.succeeded}</div>
+                    <div className="kpi-label">Succeeded</div>
+                  </div>
+                </div>
+                <div className="kpi warn">
+                  <ShieldAlert size={16} />
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.needs_review}</div>
+                    <div className="kpi-label">Needs Review</div>
+                  </div>
+                </div>
+                <div className="kpi sla">
+                  <Clock size={16} />
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.stuck_sla}</div>
+                    <div className="kpi-label">Stuck SLA (#4227)</div>
+                  </div>
+                </div>
+                <div className="kpi err">
+                  <AlertTriangle size={16} />
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.failed}</div>
+                    <div className="kpi-label">Failed</div>
+                  </div>
+                </div>
+                <div className="kpi neutral">
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.upstream_submissions}</div>
+                    <div className="kpi-label">Upstream Credits</div>
+                  </div>
+                </div>
+                <div className="kpi neutral">
+                  <div>
+                    <div className="kpi-val">{selectedBatch.counts.archive_polls}</div>
+                    <div className="kpi-label">Free Archive Polls</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={activeTab === "rows" ? "active" : ""}
+                  onClick={() => setActiveTab("rows")}
+                >
+                  Rows ({totalMatching})
+                </button>
+                <button
+                  type="button"
+                  className={activeTab === "audit" ? "active" : ""}
+                  onClick={() => setActiveTab("audit")}
+                >
+                  Audit Trail ({auditEvents.length})
+                </button>
+                <button
+                  type="button"
+                  className={activeTab === "webhooks" ? "active" : ""}
+                  onClick={() => setActiveTab("webhooks")}
+                >
+                  Webhooks ({webhooks.length})
+                </button>
+              </div>
+
+              {activeTab === "rows" ? (
+                <>
+                  <div className="filter-bar">
+                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                      <option value="">All Statuses</option>
+                      <option value="succeeded">succeeded</option>
+                      <option value="needs_review">needs_review</option>
+                      <option value="stuck_sla">stuck_sla</option>
+                      <option value="failed">failed</option>
+                      <option value="pending">pending</option>
+                      <option value="processing">processing</option>
+                    </select>
+                    <select value={engineFilter} onChange={(e) => setEngineFilter(e.target.value)}>
+                      <option value="">All Engines</option>
+                      <option value="google">google</option>
+                      <option value="google_maps">google_maps</option>
+                      <option value="google_shopping">google_shopping</option>
+                    </select>
+                    <input
+                      placeholder="Filter query or row_id (#125)"
+                      value={queryFilter}
+                      onChange={(e) => setQueryFilter(e.target.value)}
+                    />
+                    <input
+                      placeholder="Filter location"
+                      value={locationFilter}
+                      onChange={(e) => setLocationFilter(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Caller Row ID</th>
+                          <th>Engine</th>
+                          <th>Query / Location</th>
+                          <th>Status</th>
+                          <th>SerpApi Search ID</th>
+                          <th>Submits / Polls</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              <code>{r.caller_row_id}</code>
+                            </td>
+                            <td>
+                              <code>{r.engine}</code>
+                            </td>
+                            <td>
+                              <div>{r.query}</div>
+                              <div className="muted small">{r.location}</div>
+                            </td>
+                            <td>
+                              <span className={`pill status-${r.status}`}>{r.status}</span>
+                              {r.error_code && <div className="err-code">{r.error_code}</div>}
+                            </td>
+                            <td>
+                              {r.serpapi_search_id ? (
+                                <a href={r.serpapi_inspect_url || "#"} target="_blank" rel="noreferrer">
+                                  <code>{r.serpapi_search_id}</code>
+                                </a>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                            <td>
+                              {r.submission_attempts} / {r.poll_attempts}
+                            </td>
+                            <td>
+                              {["needs_review", "stuck_sla", "failed"].includes(r.status) ? (
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  onClick={() => setResolvingRow(r)}
+                                >
+                                  Resolve
+                                </button>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {hasMore && nextCursor && (
+                    <div className="pagination">
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => loadRows(selectedBatch.id, nextCursor, true)}
+                      >
+                        Load Next Page (Keyset Cursor)
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : activeTab === "audit" ? (
+                <div className="audit-list">
+                  {auditEvents.map((ev) => (
+                    <div key={ev.id} className="audit-row">
+                      <div className="audit-head">
+                        <code>{ev.event_type}</code>
+                        {ev.caller_row_id && <span className="pill">{ev.caller_row_id}</span>}
+                        <span className="muted small">{ev.created_at}</span>
+                      </div>
+                      <pre>{JSON.stringify(ev.details)}</pre>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="audit-list">
+                  {webhooks.length === 0 && (
+                    <p className="muted">No webhook deliveries yet. Set a Completion Webhook URL when creating a batch.</p>
+                  )}
+                  {webhooks.map((wh) => (
+                    <div key={wh.id} className="audit-row">
+                      <div className="audit-head">
+                        <code>{wh.event_type}</code>
+                        <span className={`pill status-${wh.status === "delivered" ? "succeeded" : "failed"}`}>
+                          {wh.status}
+                        </span>
+                        <span className="muted small">
+                          attempts: {wh.attempts} · HTTP {wh.last_http_status ?? "—"}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await replayWebhook(wh.id);
+                              if (selectedBatch) await loadAudit(selectedBatch.id);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          Replay
+                        </button>
+                      </div>
+                      <div className="small muted">Target: {wh.target_url}</div>
+                      <div className="small muted">
+                        Signature: <code>{wh.signature_header}</code>
+                      </div>
+                      {wh.last_error && <div className="err-code">{wh.last_error}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </main>
+
+      {resolvingRow && (
+        <div className="modal-backdrop" onClick={() => setResolvingRow(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Operator Resolution — {resolvingRow.caller_row_id}</h3>
+            <p className="muted">
+              Status: <strong>{resolvingRow.status}</strong> · Error: <code>{resolvingRow.error_code}</code>
+            </p>
+            <p className="small">{resolvingRow.error_message}</p>
+            <label>
+              Attach Existing SerpApi <code>search_id</code> (0 extra credits)
+              <input
+                placeholder="Paste search_id from SerpApi Dashboard"
+                value={attachSearchId}
+                onChange={(e) => setAttachSearchId(e.target.value)}
+              />
+            </label>
+            <label>
+              Audit Note / Reason
+              <input
+                placeholder="e.g. Verified unbilled in SerpApi Dashboard"
+                value={resolveReason}
+                onChange={(e) => setResolveReason(e.target.value)}
+              />
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!attachSearchId.trim() || busy}
+                onClick={() => handleResolve("attach_search_id")}
+              >
+                Attach ID &amp; Recover Free
+              </button>
+              <button
+                type="button"
+                className="btn-warn"
+                disabled={busy}
+                onClick={() => handleResolve("approve_resubmit")}
+              >
+                Approve Resubmit (+1 credit)
+              </button>
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={busy}
+                onClick={() => handleResolve("mark_failed")}
+              >
+                Mark Failed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../config/environment"
+
+api_key = ENV["SERPAPI_API_KEY"]
+place_id = ARGV[0] || "ChIJ56aP6JVZwokR5z7-kL9w9vE" # Via Carota NYC
+abort "Set SERPAPI_API_KEY to run live multi-source menu reconciliation." if api_key.to_s.strip.empty?
+
+fetched = SerpApi::MenuSourcesClient.new(api_key: api_key).fetch_all_for_place_id(place_id)
+reconciled = Reconciliation::MenuReconciler.new(
+  place: fetched[:place],
+  source_payloads: fetched[:source_payloads],
+  failed_sources: fetched[:failed_sources]
+).reconcile
+
+formatted = Reconciliation::SchemaFormatter.format(reconciled)
+puts JSON.pretty_generate(formatted)

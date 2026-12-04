@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+gem "rails", "~> 8.1"
+gem "sqlite3", "~> 2.6"
+gem "puma", "~> 6.6"
+gem "rack-cors", "~> 2.0"
+gem "csv", "~> 3.3"
+gem "base64", "~> 0.2"
+gem "benchmark", "~> 0.4"
+
+group :development, :test do
+  gem "rspec-rails", "~> 8.0"
+  gem "rack-test", "~> 2.2"
+end
