@@ -34,7 +34,6 @@ RSpec.describe "Concurrency Safety, No Implicit HTTP Retries, and Webhook Backof
     ).batch
 
     now = Time.current
-    # Simulate Worker A actively mid-flight on c1 with a valid lease (expires in +120s)
     row_c1 = batch.batch_rows.find_by!(caller_row_id: "c1")
     row_c1.update!(
       status: "dispatching",
@@ -52,7 +51,6 @@ RSpec.describe "Concurrency Safety, No Implicit HTTP Retries, and Webhook Backof
       resolver: stub_resolver
     )
 
-    # Worker B runs while Worker A still holds valid lease on c1
     Batches::Dispatcher.new(
       batch: batch.reload,
       client: sim,
@@ -61,14 +59,12 @@ RSpec.describe "Concurrency Safety, No Implicit HTTP Retries, and Webhook Backof
       clock: -> { now }
     ).run!
 
-    # Active c1 MUST NOT be quarantined or hijacked by Worker B; c2 & c3 succeeded cleanly
     expect(row_c1.reload.status).to eq("dispatching")
     expect(row_c1.dispatch_worker_id).to eq("worker_active_a")
     expect(batch.batch_rows.find_by!(caller_row_id: "c2").status).to eq("succeeded")
     expect(batch.batch_rows.find_by!(caller_row_id: "c3").status).to eq("succeeded")
     expect(delivered_calls.size).to eq(0)
 
-    # Now advance time past c1's lease (+130s) and invoke TWO runs -> c1 quarantined once, completion webhook fires EXACTLY ONCE
     later = now + 130
     2.times do
       Batches::Dispatcher.new(

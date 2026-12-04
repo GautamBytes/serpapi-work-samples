@@ -38,8 +38,10 @@ RSpec.describe SerpApi::Client do
     )
     expect { client.submit_async({ engine: "google", q: "test" }) }.to raise_error(SerpApi::TransientServerError)
 
-    allow(client).to receive(:perform_http_get).and_return(stub_response(code: 503, body: '{"error":"unavailable"}'))
-    expect { client.submit_async({ engine: "google", q: "test" }) }.to raise_error(SerpApi::AmbiguousAcceptanceError)
+    [500, 502, 503, 504].each do |status_code|
+      allow(client).to receive(:perform_http_get).and_return(stub_response(code: status_code, body: '{"error":"unavailable"}'))
+      expect { client.submit_async({ engine: "google", q: "test" }) }.to raise_error(SerpApi::AmbiguousAcceptanceError)
+    end
 
     allow(client).to receive(:perform_http_get).and_return(stub_response(code: 401, body: '{"error":"Invalid API key"}'))
     expect { client.submit_async({ engine: "google", q: "test" }) }.to raise_error(SerpApi::ClientError, /Invalid API key/)

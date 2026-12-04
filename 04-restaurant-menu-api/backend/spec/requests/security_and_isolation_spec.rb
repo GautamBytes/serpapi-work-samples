@@ -18,11 +18,9 @@ RSpec.describe "Menu API Security, Input Bounds, and Snapshot Isolation", type: 
     ENV["SERPAPI_API_KEY"] = "server_paid_key"
     ENV["MENU_API_TOKEN"] = "menu_operator_secret"
 
-    # Anonymous call to live route MUST be rejected (cannot burn server credits)
     get "/api/v1/menus/ChIJ56aP6JVZwokR5z7-kL9w9vE?mode=live"
     expect(response).to have_http_status(:unauthorized)
 
-    # Wrong bearer token MUST be rejected
     get "/api/v1/menus/ChIJ56aP6JVZwokR5z7-kL9w9vE?mode=live",
         headers: { "Authorization" => "Bearer wrong_token" }
     expect(response).to have_http_status(:unauthorized)
@@ -42,7 +40,6 @@ RSpec.describe "Menu API Security, Input Bounds, and Snapshot Isolation", type: 
     place_id = "ChIJ56aP6JVZwokR5z7-kL9w9vE"
     MenuSnapshot.delete_all
 
-    # Seed a live-mode snapshot
     MenuSnapshot.create!(
       google_place_id: place_id,
       mode: "live",
@@ -53,7 +50,6 @@ RSpec.describe "Menu API Security, Input Bounds, and Snapshot Isolation", type: 
       refreshed_at: Time.current
     )
 
-    # Fetching fixture mode MUST NOT overwrite the live-mode snapshot
     get "/api/v1/menus/#{place_id}?mode=fixture"
     expect(response).to have_http_status(:ok)
 

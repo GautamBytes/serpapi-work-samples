@@ -3,12 +3,7 @@
 require "nokogiri"
 
 module Parsers
-  # LAYER A: Deterministic Ruby/Nokogiri HTML parser for Google Knowledge Graph menu views.
-  # Covers all 4 real-world states documented by @coopers in SerpApi roadmap #1771:
-  #   1. `single_menu`     -> matches google_single_menu_schema.json (`categories`)
-  #   2. `multiple_menus`  -> matches google_multiple_menus_schema.json (`menus`)
-  #   3. `highlights_only` -> menu highlights present without full structured menu (signals Layer B fallback)
-  #   4. `no_data`         -> no KG menu block present
+  # Parses Google Knowledge Graph menu HTML across single_menu, multiple_menus, highlights_only, and no_data.
   class GoogleKgMenuParser
     def initialize(html, google_place_id: nil)
       @document = Nokogiri::HTML(html.to_s)

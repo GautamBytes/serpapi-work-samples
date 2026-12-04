@@ -22,7 +22,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
     entered_sender = Queue.new
     release_sender = Queue.new
 
-    # Worker 1 blocks inside HTTP send while holding the delivery claim
     sender_1 = lambda do |_url, _body, _headers|
       mutex.synchronize { sent_count += 1 }
       entered_sender << :in_flight
@@ -47,10 +46,8 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
       end
     end
 
-    # Wait until Worker 1 is actively mid-flight
     entered_sender.pop
 
-    # Worker 2 competes for the EXACT same delivery while Worker 1 holds a valid lease -> MUST NOT send!
     wh2.deliver_batch_completion!(batch.reload)
     expect(mutex.synchronize { sent_count }).to eq(1)
 
@@ -61,7 +58,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
     expect(batch.webhook_deliveries.count).to eq(1)
     expect(WebhookDelivery.find(original_id).status).to eq("delivered")
 
-    # Now simulate a crashed sender stuck in `sending` with an EXPIRED lease -> recovery worker picks it up with same ID
     stuck = WebhookDelivery.find(original_id)
     stuck.update!(
       status: "sending",
@@ -84,7 +80,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
   end
 
   it "recovers due retrying webhook deliveries, respects persisted next_retry_at, and uses real sleep by default" do
-    # Verify default sleeper is NOT a no-op lambda (matches docs)
     default_wh = Batches::WebhookDispatcher.new(resolver: stub_resolver)
     default_sleeper = default_wh.instance_variable_get(:@sleeper)
     expect(default_sleeper).to eq(Kernel.method(:sleep))
@@ -101,7 +96,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
     current_time = Time.current
     clock = -> { current_time }
 
-    # Seed a delivery that failed attempt 1 and crashed while in `retrying` scheduled for +10s
     batch.update!(completion_notified_at: current_time)
     delivery = batch.webhook_deliveries.create!(
       event_type: "batch.completed",
@@ -123,13 +117,11 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
       resolver: stub_resolver
     )
 
-    # Before next_retry_at (+5s): MUST respect schedule and NOT send early!
     current_time += 5
     wh.deliver_batch_completion!(batch.reload)
     expect(calls).to eq(0)
     expect(delivery.reload.status).to eq("retrying")
 
-    # At/after next_retry_at (+10s): MUST recover and deliver, preserving the exact same delivery ID!
     current_time += 6
     recovered = wh.deliver_batch_completion!(batch.reload)
     expect(calls).to eq(1)
@@ -152,10 +144,8 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
       submitted_at: Time.current
     )
 
-    # Worker 1 starts polling and gets a slow `Processing` response while Worker 2 completes the row as `Success`
     raced_client = double("Client")
     allow(raced_client).to receive(:fetch_archive).with("search_race_123") do
-      # Meanwhile Worker 2 already wrote `succeeded`!
       BatchRow.where(id: row.id).update_all(
         status: "succeeded",
         poll_attempts: 1,
@@ -163,7 +153,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
         completed_at: Time.current,
         result_json: '{"search_metadata":{"status":"Success"},"organic_results":[{"position":1,"title":"Final"}]}'
       )
-      # Worker 1's stale `Processing` response now arrives
       { "search_metadata" => { "id" => "search_race_123", "status" => "Processing" } }
     end
 
@@ -187,7 +176,6 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
     current_time = Time.current
     clock = -> { current_time }
 
-    # Client simulates HTTP call taking 150s (longer than 120s dispatch lease) BEFORE any recovery worker runs
     slow_client = double("Client")
     allow(slow_client).to receive(:submit_async) do
       current_time += 150
@@ -203,17 +191,14 @@ RSpec.describe "Bulk Search Race Conditions and Timing Regressions" do
       clock: clock
     ).run!
 
-    # Row state MUST NOT have been overwritten to `submitted` after lease expiry!
     row.reload
     expect(row.status).to eq("dispatching")
     expect(row.serpapi_search_id).to be_nil
 
-    # Late search_id MUST be preserved in audit evidence for operator review!
     late_event = batch.audit_events.find_by(batch_row: row, event_type: "row_late_response_ignored")
     expect(late_event).to be_present
     expect(late_event.parsed_details["serpapi_search_id"]).to eq("late_unclaimed_id_777")
 
-    # Next recovery worker quarantines the expired row to needs_review without silently resubmitting!
     expect(slow_client).not_to receive(:submit_async)
     Batches::Dispatcher.new(
       batch: batch.reload,

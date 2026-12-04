@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe "Task 1 Production Readiness", type: :request do
+RSpec.describe "Production readiness and SPA routing", type: :request do
   it "serves DB-verified /health returning 200 when healthy and 503 when DB is unavailable" do
     get "/health"
     expect(response).to have_http_status(:ok)
@@ -57,11 +57,9 @@ RSpec.describe "Task 1 Production Readiness", type: :request do
     ENV["PUBLIC_SIMULATOR_DEMO"] = "true"
     ENV["BULK_API_TOKEN"] = "prod_secret_tok"
 
-    # Unauthenticated simulator works in public demo mode
     get "/api/v1/account?mode=simulator"
     expect(response).to have_http_status(:ok)
 
-    # Unauthenticated live mode is STILL blocked even if caller supplies a key
     get "/api/v1/account?mode=live", headers: { "X-SerpApi-Key" => "some_key" }
     expect(response).to have_http_status(:unauthorized)
   ensure
@@ -86,7 +84,6 @@ RSpec.describe "Task 1 Production Readiness", type: :request do
     expect(body["accepted"]).to be(true)
     expect(body["async"]).to be(true)
 
-    # Wait briefly for background thread to finish cleanly
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5.0
     batch = Batch.find_by!(public_id: batch_id)
     while batch.reload.status != "completed" && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
@@ -132,7 +129,6 @@ RSpec.describe "Task 1 Production Readiness", type: :request do
     end
 
     it "serves actual SPA HTML with revalidation headers on static / and controller deep-link fallbacks, and immutable caching only on fingerprinted assets" do
-      # Static "/" served by ActionDispatch::Static
       get "/"
       expect(response).to have_http_status(:ok)
       expect(response.media_type).to eq("text/html")
@@ -141,7 +137,6 @@ RSpec.describe "Task 1 Production Readiness", type: :request do
       expect(response.headers["Cache-Control"]).to eq("no-cache")
       expect(response.headers["Cache-Control"]).not_to include("immutable")
 
-      # Direct frontend deep link served by SpaController#index fallback
       get "/batches/batch_deep_link_123/exports"
       expect(response).to have_http_status(:ok)
       expect(response.media_type).to eq("text/html")
@@ -151,11 +146,9 @@ RSpec.describe "Task 1 Production Readiness", type: :request do
       expect(response.headers["Cache-Control"]).not_to include("immutable")
       expect(response.headers["ETag"]).to be_present
 
-      # Conditional revalidation returns 304 Not Modified on matching ETag
       get "/batches/batch_deep_link_123/exports", headers: { "If-None-Match" => response.headers["ETag"] }
       expect(response).to have_http_status(:not_modified)
 
-      # Fingerprinted asset gets immutable long-term caching
       get "/assets/index-XyZ98765.js"
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("bulk-spa-bundle")

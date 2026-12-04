@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe "Task 2 Production Readiness", type: :request do
+RSpec.describe "Production readiness and SPA routing", type: :request do
   it "serves DB-verified /health returning 200 when healthy and 503 when DB is unavailable" do
     get "/health"
     expect(response).to have_http_status(:ok)
@@ -44,7 +44,6 @@ RSpec.describe "Task 2 Production Readiness", type: :request do
       expect(response).to have_http_status(:ok)
     end
 
-    # 3rd call within the same minute window MUST return 429 Too Many Requests
     get "/api/v1/menus/ChIJrate001?mode=live", headers: headers
     expect(response).to have_http_status(:too_many_requests)
     expect(JSON.parse(response.body)["error"]).to eq("rate_limited")
@@ -90,7 +89,6 @@ RSpec.describe "Task 2 Production Readiness", type: :request do
     end
 
     it "serves actual SPA HTML with revalidation headers on static / and controller deep-link fallbacks, and immutable caching only on fingerprinted assets" do
-      # Static "/" served by ActionDispatch::Static
       get "/"
       expect(response).to have_http_status(:ok)
       expect(response.media_type).to eq("text/html")
@@ -99,7 +97,6 @@ RSpec.describe "Task 2 Production Readiness", type: :request do
       expect(response.headers["Cache-Control"]).to eq("no-cache")
       expect(response.headers["Cache-Control"]).not_to include("immutable")
 
-      # Direct frontend deep link served by SpaController#index fallback
       get "/places/ChIJ56aP6JVZwokR5z7-kL9w9vE/compare"
       expect(response).to have_http_status(:ok)
       expect(response.media_type).to eq("text/html")
@@ -109,11 +106,9 @@ RSpec.describe "Task 2 Production Readiness", type: :request do
       expect(response.headers["Cache-Control"]).not_to include("immutable")
       expect(response.headers["ETag"]).to be_present
 
-      # Conditional revalidation returns 304 Not Modified on matching ETag
       get "/places/ChIJ56aP6JVZwokR5z7-kL9w9vE/compare", headers: { "If-None-Match" => response.headers["ETag"] }
       expect(response).to have_http_status(:not_modified)
 
-      # Fingerprinted asset gets immutable long-term caching
       get "/assets/index-AbC12345.js"
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("menu-spa-bundle")

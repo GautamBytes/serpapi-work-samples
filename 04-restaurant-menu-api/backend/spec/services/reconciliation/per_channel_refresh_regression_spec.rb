@@ -53,7 +53,6 @@ RSpec.describe "Per-Channel Automatic Partial Refresh Detection" do
     delivery_url = "https://www.doordash.com/store/juniors-delivery-145565/"
     pickup_url = "https://www.doordash.com/store/juniors-pickup-145566/"
 
-    # Snapshot 1: Pickup ($22.50 / $33.00) and delivery ($26.50 / $39.00) both return
     v1 = Reconciliation::MenuReconciler.new(
       place: place,
       source_payloads: [
@@ -63,7 +62,6 @@ RSpec.describe "Per-Channel Automatic Partial Refresh Detection" do
       refreshed_at: t1
     ).reconcile
 
-    # Snapshot 2 (Outage #1): Pickup disappears, delivery updates to $27.00 / $40.00 (same dish count = 1, automatic detector)
     v2 = Reconciliation::MenuReconciler.new(
       place: place,
       source_payloads: [
@@ -81,7 +79,6 @@ RSpec.describe "Per-Channel Automatic Partial Refresh Detection" do
       a_hash_including("label" => "Large", "price" => 33.0, "freshness" => "stale")
     )
 
-    # Snapshot 3 (Consecutive Outage #2): Pickup is STILL missing, delivery updates again to $28.00 / $41.00 (automatic detector)
     v3 = Reconciliation::MenuReconciler.new(
       place: place,
       source_payloads: [
@@ -113,7 +110,6 @@ RSpec.describe "Per-Channel Automatic Partial Refresh Detection" do
       )
     )
 
-    # Snapshot 4 (Recovery): Pickup returns with new verified price $23.50 / $34.50 -> replaces stale values and becomes fresh!
     v4 = Reconciliation::MenuReconciler.new(
       place: place,
       source_payloads: [

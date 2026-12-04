@@ -7,18 +7,8 @@ require "timeout"
 require "uri"
 
 module Batches
-  # Lease-claimed, SSRF-safe HMAC-SHA256 webhook dispatcher.
-  # Delivery semantics:
-  # - Single active sender (no overlapping sends): each WebhookDelivery is atomically
-  #   claimed via a worker-scoped lease (`status='sending'`, `claim_worker_id`,
-  #   `claim_lease_expires_at`), and the ENTIRE outbound operation (DNS resolution +
-  #   TCP connect + TLS handshake + HTTP write + full response read) is bounded by a
-  #   hard total-send deadline strictly shorter than the claim lease (with safety margin).
-  #   A slow request is aborted and its socket closed BEFORE the lease can expire.
-  # - At-least-once across sender crashes or post-accept timeouts: if a receiver accepted
-  #   the request just before the sender timed out or crashed before persisting `delivered`,
-  #   recovery will redeliver using the SAME `X-SerpApi-Delivery-Id` so receivers can
-  #   deduplicate idempotently.
+  # Lease-claimed HMAC-SHA256 webhook dispatcher. Bounds outbound sends inside
+  # the claim lease and reuses X-SerpApi-Delivery-Id across retries.
   class WebhookDispatcher
     MAX_ATTEMPTS = 3
     DEFAULT_BACKOFF_BASE_SECONDS = 2
@@ -61,10 +51,6 @@ module Batches
       "sha256=#{OpenSSL::HMAC.hexdigest('SHA256', secret.to_s, payload_json.to_s)}"
     end
 
-    # Atomically claims completion notification AND persists the pending
-    # WebhookDelivery + audit record inside a single DB transaction so a crash
-    # after claiming can never lose the notification. If already enqueued, returns
-    # any recoverable (`pending`, `retrying`, or `sending`) delivery for this batch.
     def enqueue_batch_completion!(batch)
       return nil if batch.webhook_url.blank?
 
@@ -132,8 +118,6 @@ module Batches
       deliver_existing!(delivery)
     end
 
-    # Replays an existing delivery while preserving its delivery ID.
-    # Will not preempt another active sender holding an unexpired `sending` lease.
     def replay!(delivery)
       WebhookUrlValidator.resolve_and_validate!(delivery.target_url, resolver: @resolver)
 
@@ -257,7 +241,7 @@ module Batches
     end
 
     def send_once(delivery)
-      # Immediately before starting DNS/HTTP, re-verify persisted ownership & remaining lease.
+      # Recheck lease ownership and remaining budget right before starting I/O.
       current = WebhookDelivery.find_by(id: delivery.id)
       now = @clock.call
       unless current &&

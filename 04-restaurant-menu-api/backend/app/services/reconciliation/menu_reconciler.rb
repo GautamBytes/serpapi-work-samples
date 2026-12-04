@@ -1,17 +1,6 @@
 # frozen_string_literal: true
 
 module Reconciliation
-  # LAYER B: Evidence-backed multi-source restaurant menu reconciler.
-  # Guarantees:
-  # 1. Zero cross-branch merges (via EntityMatcher identity gate; no arbitrary skip bypass).
-  # 2. Preserves distinct menus (Lunch vs Dinner) and dish variants per price_context.
-  # 3. Separates `price_context` (`dine_in` vs `delivery_doordash` vs `pickup`) so
-  #    delivery markups coexist cleanly instead of causing false price conflicts.
-  # 4. Deliberately abstains (`abstained_conflict` / `needs_review`) when two verified
-  #    sources disagree on the same (menu, dish, variant, price_context) price by > $0.50.
-  # 5. Non-destructive partial refresh: missing items during partial/degraded refreshes
-  #    (including same-item-count partial refreshes when a source or category drops out)
-  #    are preserved as `freshness: "stale"` rather than silently deleted.
   class MenuReconciler
     SAME_CONTEXT_CONFLICT_TOLERANCE = 0.50
 
@@ -105,7 +94,7 @@ module Reconciliation
       # Finalize prices & variants, detect same-context conflicts, and compute delivery markup stats
       finalized_menus, markup_deltas = finalize_menus!(menus_index, conflicts)
 
-      # Non-destructive partial-refresh detection (including same-item-count partial refreshes!)
+      # Preserve missing items/channels/variants as stale on partial refreshes.
       partial_refresh = detect_partial_refresh(
         accepted_sources: accepted_sources,
         rejected_sources: rejected_sources,

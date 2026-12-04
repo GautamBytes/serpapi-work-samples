@@ -47,12 +47,7 @@ class ApplicationController < ActionController::API
     ActiveSupport::SecurityUtils.secure_compare(token, expected)
   end
 
-  # Protects credit-consuming `mode=live` routes:
-  # - If MENU_API_TOKEN is configured, every live call MUST present a valid Bearer/X-Api-Token.
-  # - Even if MENU_API_TOKEN is unset, anonymous callers are NEVER allowed to spend the
-  #   server's ENV["SERPAPI_API_KEY"]; they must supply their own X-SerpApi-Key header.
-  # - Enforces a Rails.cache-backed per-minute rate limit (LIVE_RATE_LIMIT_PER_MINUTE, default 20),
-  #   so swapping to :redis_cache_store scales cleanly across multiple workers.
+  # Requires operator auth or caller X-SerpApi-Key on live routes, plus per-minute rate limit.
   def authorize_live_request!
     if ENV["MENU_API_TOKEN"].present?
       unless valid_operator_token?

@@ -1,11 +1,6 @@
 # frozen_string_literal: true
 
 module Reconciliation
-  # Emits BOTH:
-  # 1. Exact @coopers #1771 customer-requested schema (`google_single_menu_schema.json`
-  #    or `google_multiple_menus_schema.json`) so existing customer expectations work drop-in.
-  # 2. The full SerpApi production envelope (`canonical_menu`) carrying `price_context`,
-  #    `variants`, `provenance`, `freshness`, `conflicts`, and `rejected_sources`.
   class SchemaFormatter
     def self.format(reconciled)
       {

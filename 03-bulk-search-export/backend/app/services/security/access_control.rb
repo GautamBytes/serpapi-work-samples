@@ -1,16 +1,7 @@
 # frozen_string_literal: true
 
 module Security
-  # Trusted token -> (owner_id, role) identity binding for Bulk Search & Export API.
-  # Security invariants:
-  # - Caller-supplied headers (X-Owner-Id, X-Operator-Role) can NEVER grant or switch owner/role.
-  # - Identities come strictly from server-configured env vars:
-  #     * BULK_AUTH_IDENTITIES="token1:tenant_a:operator,token2:tenant_b:operator,token3:tenant_a:viewer"
-  #     * BULK_API_TOKEN (bound to BULK_OPERATOR_OWNER_ID || "operator", role "operator")
-  #     * BULK_VIEWER_TOKEN (bound to BULK_VIEWER_OWNER_ID || BULK_OPERATOR_OWNER_ID || "operator", role "viewer")
-  # - When no server tokens are configured, token-free simulator access is permitted ONLY from
-  #   local loopback (127.0.0.1 / ::1) as an unauthenticated local_operator principal, which is
-  #   blocked from spending any server-configured ENV["SERPAPI_API_KEY"] in live mode.
+  # Resolves request owner/role from server-configured tokens (never caller headers).
   class AccessControl
     Principal = Struct.new(:owner_id, :role, :authenticated, keyword_init: true)
 
@@ -47,7 +38,6 @@ module Security
         return Principal.new(owner_id: "public_demo", role: "operator", authenticated: false)
       end
 
-      # Token-free local simulator mode: strictly loopback-only, fixed principal
       unless local_request?(request)
         raise UnauthorizedError, "Authentication token required for non-local requests"
       end

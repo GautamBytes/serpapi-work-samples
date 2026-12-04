@@ -61,12 +61,10 @@ RSpec.describe "Security, Account Projection, Access Control, and Webhook SSRF",
     end
 
     it "enforces bearer token auth, cross-owner isolation, and operator-only mutation permissions" do
-      # Unauthenticated -> 401
       get "/api/v1/batches"
       expect(response).to have_http_status(:unauthorized)
 
-      # Owner A (operator, bound strictly to token op_a_tok) creates a batch
-      op_a_headers = { "Authorization" => "Bearer op_a_tok" }
+      op_a_headers = { "Authorization" => "Bearer op_a_tok", "X-Owner-Id" => "tenant_b" }
       post "/api/v1/batches",
            params: {
              name: "Tenant A Batch",
@@ -78,12 +76,11 @@ RSpec.describe "Security, Account Projection, Access Control, and Webhook SSRF",
            as: :json
       expect(response).to have_http_status(:created)
       batch_id = JSON.parse(response.body).dig("batch", "id")
+      expect(Batch.find_by!(public_id: batch_id).owner_id).to eq("tenant_a")
 
-      # Run as Owner A -> row a1 quarantined in needs_review
       post "/api/v1/batches/#{batch_id}/run", headers: op_a_headers, as: :json
       expect(response).to have_http_status(:ok)
 
-      # Create a webhook delivery record on Tenant A's batch to test replay access control
       batch_record = Batch.find_by!(public_id: batch_id)
       delivery = batch_record.webhook_deliveries.create!(
         event_type: "batch.completed_with_issues",
@@ -93,7 +90,6 @@ RSpec.describe "Security, Account Projection, Access Control, and Webhook SSRF",
         status: "dead_letter"
       )
 
-      # Owner B (bound strictly to token op_b_tok, even if spoofing X-Owner-Id: tenant_a) -> 403
       op_b_headers = { "Authorization" => "Bearer op_b_tok", "X-Owner-Id" => "tenant_a" }
       get "/api/v1/batches/#{batch_id}", headers: op_b_headers
       expect(response).to have_http_status(:forbidden)
@@ -110,7 +106,6 @@ RSpec.describe "Security, Account Projection, Access Control, and Webhook SSRF",
       post "/api/v1/webhooks/#{delivery.id}/replay", headers: op_b_headers, as: :json
       expect(response).to have_http_status(:forbidden)
 
-      # Viewer for Tenant A can read batch/export, but gets 403 on operator mutations (even with X-Operator-Role: operator)
       viewer_a_headers = { "Authorization" => "Bearer view_a_tok", "X-Operator-Role" => "operator" }
       get "/api/v1/batches/#{batch_id}", headers: viewer_a_headers
       expect(response).to have_http_status(:ok)

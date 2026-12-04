@@ -5,12 +5,8 @@ require "resolv"
 require "uri"
 
 module Batches
-  # Strict fail-closed outbound webhook destination validator defending against SSRF & DNS rebinding:
-  # - HTTPS only (rejects http://, file://, gopher://, javascript:, etc.)
-  # - No embedded credentials (user:pass@host)
-  # - Rejects localhost, .local, .internal, and all private/loopback/link-local/metadata IP ranges
-  # - FAILS CLOSED if DNS resolution errors or returns no usable public IP
-  # - Returns a ValidatedDestination carrying the resolved IP for Net::HTTP#ipaddr= pinning
+  # HTTPS-only public destination validator; fails closed on DNS errors and returns
+  # the resolved IP so Net::HTTP can pin ipaddr= against DNS rebinding.
   class WebhookUrlValidator
     ValidatedDestination = Struct.new(:url, :uri, :host, :port, :resolved_ip, keyword_init: true)
 

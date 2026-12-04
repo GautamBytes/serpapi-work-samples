@@ -7,8 +7,7 @@ require "uri"
 module SerpApi
   class Client
     DEFAULT_BASE_URL = "https://serpapi.com"
-    # SerpApi server-side timeout is 90s; keep client read timeout strictly higher
-    # to avoid premature client aborts (serpapi-javascript #59 / #60).
+    # SerpApi server-side timeout is 90s; keep client read timeout higher (#59/#60).
     DEFAULT_READ_TIMEOUT = 100
     DEFAULT_OPEN_TIMEOUT = 15
 
@@ -32,8 +31,7 @@ module SerpApi
       raise ClientError, "SERPAPI_API_KEY is required for live mode" if api_key.to_s.strip.empty?
 
       query = params.transform_keys(&:to_s).merge("async" => "true", "api_key" => api_key)
-      # Paid submission: strictly disable Net::HTTP implicit retries (max_retries = 0)
-      # so a mid-response socket drop NEVER silently bills a second search credit.
+      # Disable Net::HTTP implicit retries so a dropped socket never bills twice.
       payload = get_json("/search.json", query, ambiguous_on_transport_error: true, allow_http_retries: false)
 
       search_id = payload.dig("search_metadata", "id")

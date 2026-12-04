@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type: :request do
   let(:stub_resolver) { double("Resolv", getaddresses: ["93.184.216.34"]) }
 
-  describe "1. Unified CSV and JSON row credential filtering + legacy row defensive scrubbing" do
+  describe "CSV and JSON row credential filtering" do
     it "rejects api_key and other credential keys in JSON rows without echoing secret values and preserves legitimate search params" do
       dummy_secret = "sk_dummy_json_row_secret_98765"
 
@@ -24,7 +24,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(response.body).not_to include(dummy_secret)
       expect(Batch.where(name: "JSON Credential Attempt")).to be_empty
 
-      # Nested params hash with credential key MUST also be rejected without echoing value
       post "/api/v1/batches",
            params: {
              name: "JSON Nested Credential Attempt",
@@ -38,7 +37,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.body).not_to include(dummy_secret)
 
-      # Legitimate search parameters MUST still succeed cleanly
       post "/api/v1/batches",
            params: {
              name: "Legit JSON Params",
@@ -54,24 +52,7 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(batch.batch_rows.first.parsed_params).to include("hl" => "en", "gl" => "us", "num" => "10")
     end
 
-    it "rejects api_key and credential columns in CSV rows without echoing secret values" do
-      dummy_secret = "sk_dummy_csv_row_secret_54321"
-      csv = <<~CSV
-        row_id,engine,q,location,api_key
-        c1,google,espresso,Austin,#{dummy_secret}
-      CSV
-
-      post "/api/v1/batches",
-           params: { name: "CSV Credential Attempt", mode: "simulator", csv_content: csv },
-           as: :json
-
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(response.body).to include("api_key")
-      expect(response.body).not_to include(dummy_secret)
-      expect(Batch.where(name: "CSV Credential Attempt")).to be_empty
-    end
-
-    it "filters csv_content at the Rails logging boundary so rejected CSV credentials and raw CSV never hit logs, while valid CSVs still work" do
+    it "rejects CSV credential columns, filters csv_content from Rails logs, and still accepts valid CSVs" do
       dummy_secret = "sk_dummy_csv_log_secret_99999"
       bad_csv = <<~CSV
         row_id,engine,q,location,api_key
@@ -92,7 +73,9 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
            as: :json
 
       expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("api_key")
       expect(response.body).not_to include(dummy_secret)
+      expect(Batch.where(name: "CSV Log Leak Check")).to be_empty
 
       log_output = log_io.string
       expect(log_output).to include("Parameters:")
@@ -100,7 +83,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(log_output).not_to include(dummy_secret)
       expect(log_output).not_to include("c_log_1,google,espresso")
 
-      # Valid CSV still works cleanly
       valid_csv = "row_id,engine,q,location\nc_ok_1,google,latte,Austin\n"
       post "/api/v1/batches",
            params: { name: "CSV Valid Check", mode: "simulator", csv_content: valid_csv },
@@ -142,7 +124,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
         }.to_json
       )
 
-      # Row API response omits secrets while preserving legitimate params
       get "/api/v1/batches/#{batch.public_id}/rows"
       expect(response).to have_http_status(:ok)
       expect(response.body).not_to include(legacy_secret)
@@ -152,13 +133,11 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(row_json["params"]).not_to have_key("api_key")
       expect(row_json["params"]).not_to have_key("token")
 
-      # CSV export omits secrets
       get "/api/v1/batches/#{batch.public_id}/export?format=csv"
       expect(response).to have_http_status(:ok)
       expect(response.body).not_to include(legacy_secret)
       expect(response.body).not_to include(legacy_token)
 
-      # JSONL export omits secrets from both params and embedded search_parameters
       get "/api/v1/batches/#{batch.public_id}/export?format=jsonl"
       expect(response).to have_http_status(:ok)
       expect(response.body).not_to include(legacy_secret)
@@ -170,7 +149,7 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
     end
   end
 
-  describe "2. Webhook total-send deadline strictly shorter than claim lease (no overlapping sends)" do
+  describe "webhook send deadline and pre-send lease recheck" do
     it "aborts a slow sender before the claim lease expires so a competing worker never overlaps, then recovers cleanly" do
       sim = SerpApi::Simulator.new
       batch = Batches::Creator.new(client: sim, resolver: stub_resolver).call(
@@ -193,7 +172,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
         end
         started_queue << :started
         begin
-          # Simulate an outbound request slower than BOTH send_timeout and claim_lease
           sleep 0.6
           [200, nil]
         ensure
@@ -213,7 +191,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
         end
       end
 
-      # Lease is 0.45s; enforced send deadline is 0.15s (< 0.45s lease with safety margin!)
       wh_slow = Batches::WebhookDispatcher.new(
         http_sender: slow_sender,
         sleeper: ->(_s) {},
@@ -234,7 +211,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       delivery = wh_slow.enqueue_batch_completion!(batch.reload)
       original_id = delivery.id
 
-      # Worker 1 runs only 1 attempt (max_run_attempts: 1) and times out at 0.15s BEFORE lease expires at 0.45s
       t1 = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
           wh_slow.deliver_existing!(WebhookDelivery.find(original_id), max_run_attempts: 1)
@@ -242,7 +218,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       end
 
       started_queue.pop
-      # Competing Worker 2 polls repeatedly while Worker 1 is active -> MUST NEVER overlap!
       3.times do
         wh_fast.deliver_batch_completion!(batch.reload)
         sleep 0.03
@@ -250,14 +225,12 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
 
       t1.join
 
-      # Zero overlapping sends proven!
       expect(max_concurrent).to eq(1)
       mid_state = WebhookDelivery.find(original_id)
       expect(mid_state.status).to eq("retrying")
       expect(mid_state.last_error).to include("SendDeadlineExceeded")
       expect(mid_state.attempts).to eq(1)
 
-      # After due retry window passes, Worker 2 recovers and delivers using the EXACT same delivery ID!
       sleep 0.08
       recovered = wh_fast.deliver_batch_completion!(batch.reload)
       expect(recovered.id).to eq(original_id)
@@ -279,7 +252,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       current_time = Time.utc(2026, 12, 4, 18, 0, 0)
       clock = -> { current_time }
 
-      # Case A: Worker 1 pauses after claiming until its 30s lease expires -> 0 outbound calls!
       w1_calls = 0
       wh_expired = Batches::WebhookDispatcher.new(
         http_sender: ->(_u, _b, _h) { w1_calls += 1; [200, nil] },
@@ -297,8 +269,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(w1_calls).to eq(0)
       expect(WebhookDelivery.find(original_id).status).to eq("sending")
 
-      # Case B: Worker 2 reclaims the expired delivery and delivers while Worker 1 was paused ->
-      # Worker 1 resumes after reclamation, makes 0 outbound calls, and preserves Worker 2's `delivered` state!
       w1_reclaim_calls = 0
       w2_calls = 0
       wh2 = Batches::WebhookDispatcher.new(
@@ -310,7 +280,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
         resolver: stub_resolver
       )
 
-      # Reset delivery to pending so Worker 1 claims first, then pauses while Worker 2 takes over
       WebhookDelivery.find(original_id).update!(
         status: "pending",
         claim_worker_id: nil,
@@ -339,8 +308,6 @@ RSpec.describe "Row Credential Filtering and Webhook Total-Send Deadline", type:
       expect(after_reclaim.status).to eq("delivered")
       expect(after_reclaim.attempts).to eq(1)
 
-      # Case C: Valid lease with only 9s remaining (5s margin -> 4s safe budget < 15s default send_timeout) ->
-      # deadline uses actual remaining time (4.0s) and succeeds with the same delivery ID!
       WebhookDelivery.find(original_id).update!(
         status: "pending",
         claim_worker_id: nil,

@@ -60,8 +60,6 @@ RSpec.describe "Menu Reconciliation Hardening" do
 
     v1 = Reconciliation::MenuReconciler.new(place: place, source_payloads: initial_payloads).reconcile
 
-    # Refresh omits doordash_store (source coverage shrank) AND drops Tagliatelle while adding Risotto ->
-    # total item count in refresh payload is STILL 2 (same as v1!), with no explicit failed_sources error.
     refresh_payloads = [
       {
         "source" => "first_party_extract",
@@ -187,11 +185,9 @@ RSpec.describe "Menu Reconciliation Hardening" do
     result = Reconciliation::MenuReconciler.new(place: place, source_payloads: payloads).reconcile
     item = result["menus"].first["categories"].first["items"].first
 
-    # Same-context Bottle variant conflict ($84 vs $96) MUST be surfaced and abstained!
     expect(result["conflicts"].size).to eq(1)
     expect(item["price_status"]).to eq("abstained_conflict")
     expect(item["needs_review"]).to be(true)
-    # Delivery variants MUST remain preserved under variants_by_context["delivery_doordash"]!
     expect(item.dig("variants_by_context", "delivery_doordash")).to include(
       a_hash_including("label" => "Bottle", "price" => 102.0)
     )
@@ -276,7 +272,6 @@ RSpec.describe "Menu Reconciliation Hardening" do
 
     v1 = Reconciliation::MenuReconciler.new(place: place, source_payloads: v1_payloads).reconcile
 
-    # Delivery source drops out; first-party still returns the EXACT same 2 dishes!
     v2 = Reconciliation::MenuReconciler.new(
       place: place,
       source_payloads: [v1_payloads.first],
@@ -294,24 +289,5 @@ RSpec.describe "Menu Reconciliation Hardening" do
     expect(cacio.dig("variants_by_context", "delivery_doordash")).to include(
       a_hash_including("label" => "Full", "price" => 41.0, "freshness" => "stale")
     )
-  end
-
-  it "rejects same-brand branches sharing the same street number on different streets" do
-    same_num_oak_st = {
-      "name" => "Osteria Test",
-      "address" => "100 Oak St, Austin, TX 78701"
-    }
-    same_num_congress_ave = {
-      "name" => "Osteria Test",
-      "address" => "100 Congress Ave, Austin, TX 78701"
-    }
-
-    dec_oak = Reconciliation::EntityMatcher.match(place, same_num_oak_st)
-    dec_congress = Reconciliation::EntityMatcher.match(place, same_num_congress_ave)
-
-    expect(dec_oak.matched).to be(false)
-    expect(dec_oak.reasons.join(" ")).to include("street_name_mismatch")
-    expect(dec_congress.matched).to be(false)
-    expect(dec_congress.reasons.join(" ")).to include("street_name_mismatch")
   end
 end

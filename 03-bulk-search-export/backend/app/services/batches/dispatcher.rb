@@ -3,23 +3,6 @@
 require "json"
 
 module Batches
-  # Credit-safe durable async worker:
-  # 1. Recovers expired `dispatching` rows (no durable search_id) into `needs_review`
-  #    while preserving active rows with valid leases, and resumes `submitted`/`processing`
-  #    rows strictly via free Search Archive API.
-  # 2. Atomically claims `pending` rows (`status='pending' AND serpapi_search_id IS NULL`)
-  #    with a worker-scoped lease (`dispatch_worker_id` + `dispatch_lease_expires_at`) and
-  #    increments `submission_attempts` BEFORE sending the HTTP request (never decremented).
-  # 3. Fences EVERY post-HTTP dispatch write on `(id, status='dispatching', dispatch_worker_id=@worker_id, dispatch_lease_expires_at > now)`
-  #    so a late response after lease expiry or recovery can NEVER overwrite the current state,
-  #    while recording the late `serpapi_search_id` in audit_events for operator review.
-  # 4. Guards EVERY Archive poll transition on `(id, status IN POLLABLE_STATUSES, serpapi_search_id=expected)`
-  #    with atomic SQL `poll_attempts = poll_attempts + 1` so late `Processing` responses
-  #    never move a terminal row backwards or corrupt timestamps/counters.
-  # 5. Quarantines ambiguous pre-ID disconnects, timeouts, and uncertain 5xx into `needs_review`.
-  # 6. Escalates rows stuck in `Processing` past `sla_processing_seconds` (#4227) into `stuck_sla`.
-  # 7. Atomically persists completion_notified_at + pending WebhookDelivery in one transaction
-  #    and claims deliveries atomically before sending.
   class Dispatcher
     DEFAULT_MAX_TRANSIENT_RETRIES = 3
     DEFAULT_DISPATCH_LEASE_SECONDS = 120
@@ -217,8 +200,7 @@ module Batches
       end
     end
 
-    # Lease-fenced conditional update: succeeds ONLY if this worker still owns
-    # an UNEXPIRED `dispatching` lease on the row.
+    # Only write if this worker still holds an unexpired dispatching lease.
     def fenced_update_row!(row, attrs, now: @clock.call)
       BatchRow.where(id: row.id, status: "dispatching", dispatch_worker_id: @worker_id)
               .where("dispatch_lease_expires_at > ?", now)
@@ -371,9 +353,7 @@ module Batches
       )
     end
 
-    # Conditional state transition guard: only mutates rows still in POLLABLE_STATUSES
-    # with the exact matching `serpapi_search_id`, preventing late/out-of-order archive
-    # responses from overwriting terminal states or corrupting poll_attempts/timestamps.
+    # Guard poll writes so late archive replies never overwrite terminal rows.
     def guarded_poll_update!(row, expected_search_id:, sql:)
       BatchRow.where(id: row.id, status: BatchRow::POLLABLE_STATUSES, serpapi_search_id: expected_search_id)
               .update_all(sql) == 1

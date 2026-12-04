@@ -1,13 +1,6 @@
 # frozen_string_literal: true
 
 module Reconciliation
-  # Deterministic currency & multi-price variant parser.
-  # Handles real-world menu quirks verified in Via Carota & DoorDash/Yelp menus:
-  # - Standard: "$12.99", "$23", "$23.00"
-  # - Bare numeric JSON values (when allow_bare_numeric: true): "12.99", 12.99
-  # - Typographic whitespace: "$ 270"
-  # - Multi-price variants: "$19 $68" (Glass/Bottle), "$19 $29 $76" (Glass/Quartino/Bottle)
-  # - Non-numeric price tokens: "Complimentary", "Market Price", "MP"
   class PriceParser
     DOLLAR_REGEX = /\$\s*(\d+(?:\.\d{1,2})?)/
     BARE_NUMERIC_REGEX = /\A(\d+(?:\.\d{1,2})?)\z/

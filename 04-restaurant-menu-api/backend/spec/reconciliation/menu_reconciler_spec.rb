@@ -31,7 +31,6 @@ RSpec.describe Reconciliation::MenuReconciler do
     expect(strict["google_place_id"]).to eq("ChIJ56aP6JVZwokR5z7-kL9w9vE")
     expect(strict["menus"].map { |m| m["name"] }).to eq(["Main Menu", "Lista del Vini"])
 
-    # Verify strict schema contains only @coopers's requested fields
     sample_item = strict["menus"].first["categories"].first["items"].first
     expect(sample_item.keys - %w[name price price_text description]).to be_empty
   end

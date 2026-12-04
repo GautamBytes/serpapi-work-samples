@@ -4,35 +4,8 @@ require "net/http"
 require "resolv"
 require "rails_helper"
 
-RSpec.describe "Task 1 Hardening Regressions", type: :request do
-  describe "1. Trusted identity binding and live-mode server-key protection" do
-    it "ignores caller-supplied X-Owner-Id and X-Operator-Role headers in both authenticated and local modes" do
-      orig_ids = ENV["BULK_AUTH_IDENTITIES"]
-      ENV["BULK_AUTH_IDENTITIES"] = "tok_a:tenant_a:operator,tok_b:tenant_b:operator,tok_va:tenant_a:viewer"
-
-      # Tenant A creates batch even if trying to spoof X-Owner-Id: tenant_b
-      post "/api/v1/batches",
-           params: { name: "A Batch", mode: "simulator", rows: [{ row_id: "r1", engine: "google", q: "alpha" }] },
-           headers: { "Authorization" => "Bearer tok_a", "X-Owner-Id" => "tenant_b" },
-           as: :json
-      expect(response).to have_http_status(:created)
-      batch_id = JSON.parse(response.body).dig("batch", "id")
-      expect(Batch.find_by!(public_id: batch_id).owner_id).to eq("tenant_a")
-
-      # Tenant B cannot access Tenant A's batch even by spoofing X-Owner-Id: tenant_a
-      get "/api/v1/batches/#{batch_id}",
-          headers: { "Authorization" => "Bearer tok_b", "X-Owner-Id" => "tenant_a" }
-      expect(response).to have_http_status(:forbidden)
-
-      # Tenant A viewer cannot escalate role via X-Operator-Role: operator
-      post "/api/v1/batches/#{batch_id}/run",
-           headers: { "Authorization" => "Bearer tok_va", "X-Operator-Role" => "operator" },
-           as: :json
-      expect(response).to have_http_status(:forbidden)
-    ensure
-      ENV["BULK_AUTH_IDENTITIES"] = orig_ids
-    end
-
+RSpec.describe "Security and dispatch hardening", type: :request do
+  describe "live-mode server-key protection" do
     it "requires authentication whenever live mode would spend a server-side SERPAPI_API_KEY" do
       orig_key = ENV["SERPAPI_API_KEY"]
       orig_op = ENV["BULK_API_TOKEN"]
@@ -41,12 +14,10 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
       ENV.delete("BULK_API_TOKEN")
       ENV.delete("BULK_AUTH_IDENTITIES")
 
-      # Token-free local simulator still works cleanly
       get "/api/v1/account"
       expect(response).to have_http_status(:ok)
       expect(JSON.parse(response.body)["mode"]).to eq("simulator")
 
-      # Unauthenticated live mode MUST be rejected so anonymous callers cannot burn server credits
       get "/api/v1/account?mode=live"
       expect(response).to have_http_status(:unauthorized)
 
@@ -61,7 +32,7 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
     end
   end
 
-  describe "2. Fail-closed webhook validation, IP-pinned TLS, and atomic completion persistence" do
+  describe "fail-closed webhook validation, IP-pinned TLS, and atomic completion persistence" do
     it "fails closed when DNS returns empty or raises ResolvError" do
       empty_resolver = double("Resolv", getaddresses: [])
       failing_resolver = double("Resolv")
@@ -109,7 +80,6 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
         webhook_secret: "whsec_atomic"
       ).batch
 
-      # Crash right after enqueue before HTTP send completes
       crashing_wh = Batches::WebhookDispatcher.new(
         http_sender: ->(_u, _b, _h) { raise RuntimeError, "simulated worker crash before HTTP send" },
         resolver: stub_resolver
@@ -125,11 +95,9 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
         ).run!
       end.to raise_error(RuntimeError, "crash before send")
 
-      # Delivery row MUST already be persisted in DB in pending status alongside completion_notified_at!
       expect(batch.reload.completion_notified_at).to be_present
       expect(batch.webhook_deliveries.where(status: "pending").count).to eq(1)
 
-      # Next worker run recovers and delivers the pending delivery EXACTLY ONCE (no duplicate row!)
       delivered = []
       ok_wh = Batches::WebhookDispatcher.new(
         http_sender: ->(u, b, h) { delivered << [u, b, h]; [200, nil] },
@@ -148,18 +116,7 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
     end
   end
 
-  describe "3. Conservative paid 5xx handling, actual attempt counts, and lease-fenced writes" do
-    it "treats generic upstream 500/502/503 on paid submit_async as AmbiguousAcceptanceError" do
-      client = SerpApi::Client.new(api_key: "dummy_key")
-      [500, 502, 503, 504].each do |status_code|
-        resp = double("Net::HTTPResponse", code: status_code.to_s, body: '{"error":"upstream error"}')
-        allow(resp).to receive(:[]).and_return(nil)
-        allow(client).to receive(:perform_http_get).and_return(resp)
-        expect { client.submit_async({ engine: "google", q: "test" }) }
-          .to raise_error(SerpApi::AmbiguousAcceptanceError), "Expected HTTP #{status_code} to be treated as AmbiguousAcceptanceError"
-      end
-    end
-
+  describe "submission attempt counts and lease-fenced writes" do
     it "keeps actual submission_attempts count instead of decrementing on 429 retries" do
       sim = SerpApi::Simulator.new(rate_limit_once_rows: ["r_429"])
       batch = Batches::Creator.new(client: sim).call(
@@ -182,10 +139,8 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
       ).batch
       row = batch.batch_rows.find_by!(caller_row_id: "late_1")
 
-      # Custom client: while Worker A's HTTP call is in flight, simulate lease expiry + operator marking row failed!
       fenced_client = double("Client")
       allow(fenced_client).to receive(:submit_async) do
-        # Simulate another worker quarantining the expired lease and an operator marking it failed
         row.reload.update!(
           status: "failed",
           dispatch_worker_id: nil,
@@ -193,7 +148,6 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
           error_code: "operator_marked_failed",
           error_message: "Resolved by operator while worker A stalled"
         )
-        # Worker A's late HTTP response finally arrives with a search_id
         { "search_metadata" => { "id" => "late_orphan_search_999", "status" => "Queued" } }
       end
       allow(fenced_client).to receive(:fetch_archive)
@@ -208,7 +162,7 @@ RSpec.describe "Task 1 Hardening Regressions", type: :request do
     end
   end
 
-  describe "4. Old stored account snapshots omit secrets in API responses and exports" do
+  describe "legacy account snapshot secret scrubbing" do
     it "strips legacy secrets stored in preflight_account_json on API reads and exports" do
       batch = Batch.create!(
         name: "Legacy Snapshot Batch",

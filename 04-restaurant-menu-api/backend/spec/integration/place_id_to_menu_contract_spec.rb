@@ -4,14 +4,6 @@ require "json"
 require "socket"
 require "rails_helper"
 
-# End-to-end contract tests exercising the real `GET /api/v1/menus/:place_id?mode=live`
-# Rails HTTP entry point against a controlled local TCP/HTTP upstream returning exact
-# documented SerpApi JSON response shapes for:
-# - Google Maps Place Results (`engine=google_maps&type=place&place_id=...`)
-# - Google Maps Order Providers (`engine=google_maps_order_providers&kgmid=...` -> delivery_providers/pickup_providers)
-# - DoorDash Store API (`engine=doordash_store&store_id=...` -> place_results + menu_sections + numeric price)
-# - Yelp + Yelp Place Full Menu (`engine=yelp_place&place_id=...&full_menu=true` -> full_menu_results.sections[].items[].title)
-# - Extract API (`engine=extract&url=...` -> domain-verified first-party markdown)
 RSpec.describe "place_id -> menu Adapter Contract Tests", type: :request do
   class ControlledSerpApiMenuUpstream
     attr_reader :port, :requests
@@ -81,7 +73,6 @@ RSpec.describe "place_id -> menu Adapter Contract Tests", type: :request do
           }
         })
       when "google_maps_order_providers"
-        # Verify caller sent documented `kgmid` parameter!
         unless params["kgmid"] == "/g/11fj9g3q0r"
           write_json(socket, 400, { "error" => "Missing documented kgmid parameter" })
           return
@@ -214,18 +205,15 @@ RSpec.describe "place_id -> menu Adapter Contract Tests", type: :request do
     body = JSON.parse(response.body)
     canonical = body["canonical_menu"]
 
-    # Verify exact upstream API parameters were sent
     expect(upstream.requests).to include(a_hash_including("engine" => "google_maps_order_providers", "kgmid" => "/g/11fj9g3q0r"))
     expect(upstream.requests).to include(a_hash_including("engine" => "doordash_store", "store_id" => "145565"))
     expect(upstream.requests).to include(a_hash_including("engine" => "yelp_place", "place_id" => "juniors-restaurant-brooklyn-9", "full_menu" => "true"))
 
-    # Verify all 3 menu sources reconciled cleanly
     sources = canonical["source_coverage"].map { |s| s["source"] }
     expect(sources).to match_array(%w[first_party_extract doordash_store yelp_full_menu])
     expect(canonical["rejected_sources"]).to be_empty
     expect(canonical["conflicts"]).to be_empty
 
-    # Verify documented DoorDash menu title ("Dinner Menu") & menu_sections[].menu_items parsed
     expect(canonical["menus"].map { |m| m["name"] }).to include("Dinner Menu")
 
     items = canonical["menus"].flat_map { |m| m["categories"].flat_map { |c| c["items"] } }
@@ -245,7 +233,6 @@ RSpec.describe "place_id -> menu Adapter Contract Tests", type: :request do
     expect(cheesecake_dd.dig("prices_by_context", "delivery_doordash", "price")).to eq(11.95)
     expect(matzo.dig("prices_by_context", "dine_in", "price")).to eq(8.95)
 
-    # Persisted strictly under mode="live"
     snap = MenuSnapshot.find_by!(google_place_id: "ChIJjuniorsContract001", mode: "live")
     expect(snap.restaurant_name).to eq("Junior's Restaurant & Bakery")
   ensure

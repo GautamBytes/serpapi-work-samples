@@ -4,7 +4,7 @@ require "json"
 require "socket"
 require "rails_helper"
 
-RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Variant Regressions", type: :request do
+RSpec.describe "Menu channels, branch matching, and stale variants", type: :request do
   let(:place) do
     {
       "google_place_id" => "ChIJchannelTest001",
@@ -17,7 +17,7 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
     }
   end
 
-  describe "1. Branch street matching precision" do
+  describe "branch street matching" do
     it "rejects same-brand branches sharing a street number and partial street token or differing in direction/suffix" do
       base_lamar = { "name" => "Sweetgreen", "address" => "100 North Lamar Blvd, Austin, TX 78701" }
       south_lamar = { "name" => "Sweetgreen", "address" => "100 South Lamar Blvd, Austin, TX 78701" }
@@ -51,7 +51,7 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
     end
   end
 
-  describe "2. Individual stale variant preservation within the same price context" do
+  describe "individual stale variant preservation" do
     it "preserves a missing variant as stale with its provenance while keeping refreshed variants current" do
       v1_time = Time.utc(2026, 12, 4, 12, 0, 0)
       v2_time = Time.utc(2026, 12, 4, 13, 0, 0)
@@ -89,7 +89,6 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
 
       v1 = Reconciliation::MenuReconciler.new(place: place, source_payloads: v1_payloads, refreshed_at: v1_time).reconcile
 
-      # Partial refresh returns Glass ($23) and Bottle ($86), omitting Quartino!
       v2_payloads = [
         {
           "source" => "first_party_extract",
@@ -144,7 +143,7 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
     end
   end
 
-  describe "3. DoorDash ordering channel preservation through place_id -> Order Providers -> DoorDash -> reconciled menu" do
+  describe "DoorDash ordering channel preservation" do
     class ChannelUpstreamServer
       attr_reader :port, :fetched_store_ids
 
@@ -250,7 +249,6 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
                     fixture_path = File.expand_path("../../../../fixtures/serpapi_doordash_store_documented.json", __dir__)
                     doc = JSON.parse(File.read(fixture_path))
                     if params["store_id"] == "145566"
-                      # Pickup store has lower pickup price ($22.50 vs $26.50 delivery)
                       doc["place_results"]["menu_sections"][0]["menu_items"][0]["price"] = "$22.50"
                       doc["place_results"]["menu_sections"][0]["menu_items"][0]["extracted_price"] = 22.5
                     elsif params["store_id"] == "145567"
@@ -292,27 +290,23 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
     end
 
     it "labels pickup-only DoorDash as pickup_doordash, delivery-only as delivery_doordash, keeps both separate, and labels untyped providers as unknown_doordash" do
-      # 1. Pickup-only
       pickup_menu = fetch_live_for(:pickup_only)
       p_item = pickup_menu["menus"].first["categories"].first["items"].first
       expect(p_item["prices_by_context"].keys).to eq(["pickup_doordash"])
       expect(p_item.dig("prices_by_context", "pickup_doordash", "price")).to eq(22.5)
       expect(p_item["prices_by_context"]).not_to have_key("delivery_doordash")
 
-      # 2. Delivery-only
       delivery_menu = fetch_live_for(:delivery_only)
       d_item = delivery_menu["menus"].first["categories"].first["items"].first
       expect(d_item["prices_by_context"].keys).to eq(["delivery_doordash"])
       expect(d_item.dig("prices_by_context", "delivery_doordash", "price")).to eq(26.5)
 
-      # 3. Both channels -> BOTH verified prices preserved separately!
       both_menu = fetch_live_for(:both_channels)
       b_item = both_menu["menus"].first["categories"].first["items"].first
       expect(b_item["prices_by_context"].keys).to match_array(%w[delivery_doordash pickup_doordash])
       expect(b_item.dig("prices_by_context", "delivery_doordash", "price")).to eq(26.5)
       expect(b_item.dig("prices_by_context", "pickup_doordash", "price")).to eq(22.5)
 
-      # 4. Unknown channel -> explicitly represented as unknown_doordash (NOT delivery_doordash!)
       unknown_menu = fetch_live_for(:unknown_channel)
       u_item = unknown_menu["menus"].first["categories"].first["items"].first
       expect(u_item["prices_by_context"].keys).to eq(["unknown_doordash"])
@@ -324,7 +318,6 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
       MenuSnapshot.delete_all
       place_id = "ChIJchannel_isolated_failure"
 
-      # Step 1: Initial live fetch succeeds for BOTH delivery ($26.50) and pickup ($22.50)
       up_ok = ChannelUpstreamServer.new(mode: :both_channels)
       ENV["SERPAPI_BASE_URL"] = up_ok.search_url
       get "/api/v1/menus/#{place_id}?mode=live",
@@ -332,7 +325,6 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
       expect(response).to have_http_status(:ok)
       up_ok.stop
 
-      # Step 2: Delivery target (first) returns HTTP 503 while pickup target (second) succeeds!
       up_partial = ChannelUpstreamServer.new(mode: :delivery_503_pickup_ok)
       ENV["SERPAPI_BASE_URL"] = up_partial.search_url
       get "/api/v1/menus/#{place_id}?mode=live",
@@ -342,10 +334,8 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
 
       canonical = JSON.parse(response.body)["canonical_menu"]
 
-      # Both DoorDash targets were attempted (pickup was NOT skipped after delivery 503!)
       expect(up_partial.fetched_store_ids).to eq(%w[145565 145566])
 
-      # Delivery failure reported separately with its channel and sanitized error
       expect(canonical["failed_sources"]).to include(
         a_hash_including(
           "source" => "doordash_store",
@@ -355,7 +345,6 @@ RSpec.describe "Menu Channel, Branch Street Matching, and Individual Stale Varia
         )
       )
 
-      # Pickup returned fresh; prior verified delivery preserved as stale!
       pastrami = canonical["menus"].first["categories"].first["items"].first
       expect(pastrami.dig("prices_by_context", "pickup_doordash")).to include(
         "price" => 22.5,

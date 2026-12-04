@@ -5,12 +5,6 @@ require "net/http"
 require "uri"
 
 module SerpApi
-  # Multi-source orchestrator for `place_id -> menu` aligned with documented SerpApi APIs:
-  #   1. google_maps (type=place, place_id=...)
-  #   2. google_maps_order_providers (kgmid=..., returns delivery_providers & pickup_providers)
-  #   3. doordash_store (store_id=..., returns place_results & menu_sections)
-  #   4. yelp + yelp_place (place_id=..., full_menu=true -> returns full_menu_results.sections[].items[].title)
-  #   5. extract (url=...) -> official restaurant menu page (domain-verified) -> FirstPartyMenuParser
   class MenuSourcesClient
     DEFAULT_BASE_URL = "https://serpapi.com/search.json"
 
@@ -106,8 +100,7 @@ module SerpApi
       menus = parse_doordash_menus(dd_res)
       return if menus.empty?
 
-      # Documented DoorDash Store API places store metadata under `place_results`
-      # (with fallback to `store` / `store_info`). NEVER fabricate identity from `place`.
+      # Use DoorDash's own place_results metadata; never copy identity from Google Maps.
       store_info = dd_res["place_results"] || dd_res["store"] || dd_res["store_info"] || {}
       source_payloads << {
         "source" => "doordash_store",
@@ -155,12 +148,7 @@ module SerpApi
         end
       end
 
-      # Group by (store_id, menu_id):
-      # - If a single (store_id, menu_id) appears under ONLY delivery -> `delivery_doordash`
-      # - If a single (store_id, menu_id) appears under ONLY pickup -> `pickup_doordash`
-      # - If distinct (store_id, menu_id) targets exist for delivery & pickup -> keep BOTH separate!
-      # - If the exact same (store_id, menu_id) appears in both channels without distinguishing
-      #   channel-specific pricing, explicitly mark `unknown_doordash` rather than guessing.
+      # Keep channel labels separate per (store_id, menu_id); mark shared ones unknown_doordash.
       typed_entries.group_by { |e| [e[:store_id], e[:menu_id]] }.map do |_key, group|
         channels = group.map { |e| e[:channel] }.uniq
         chosen = group.first

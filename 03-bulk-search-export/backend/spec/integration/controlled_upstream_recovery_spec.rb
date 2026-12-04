@@ -5,15 +5,6 @@ require "json"
 require "socket"
 require "rails_helper"
 
-# End-to-end proof through the REAL Rails HTTP application entry point against a
-# controlled local TCP/HTTP upstream server (zero live SerpApi calls).
-# Verifies:
-# - Actual upstream HTTP request counts (proving Net::HTTP max_retries=0 sends 1 request on TCP reset)
-# - Real HTTP Account API quota allowlist projection (no api_key/email leakage)
-# - Persisted search_id crash recovery via free Search Archive API
-# - Ambiguous disconnect quarantine to needs_review
-# - Concurrent /run calls without hijacking active rows or duplicating completion events
-# - Complete caller_row_id coverage in CSV (formula-safe) & JSONL exports
 RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
   class ControlledUpstreamServer
     attr_reader :port, :request_counts
@@ -57,7 +48,6 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
       request_line = socket.gets
       return unless request_line
 
-      # Drain headers
       while (line = socket.gets)
         break if line == "\r\n" || line == "\n"
       end
@@ -93,7 +83,6 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
         end
 
         if q == "drop_mid_flight"
-          # Write partial status line and abruptly reset TCP connection before search_id is sent!
           socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"search_meta")
           socket.flush
           socket.close
@@ -160,7 +149,6 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
 
     headers = { "X-SerpApi-Key" => "dummy_local_key" }
 
-    # 1. Account endpoint projects allowlist only (no api_key/email)
     get "/api/v1/account?mode=live", headers: headers
     expect(response).to have_http_status(:ok)
     acct = JSON.parse(response.body)["account"]
@@ -168,7 +156,6 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
     expect(acct).not_to have_key("api_key")
     expect(acct).not_to have_key("account_email")
 
-    # 2. Create live-mode batch pointed at controlled local upstream
     post "/api/v1/batches",
          params: {
            name: "Controlled Upstream Batch",
@@ -187,10 +174,8 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
     expect(response).to have_http_status(:created)
     batch_id = JSON.parse(response.body).dig("batch", "id")
 
-    # 3. Pre-seed r_ok as already having persisted its search_id before a simulated restart
     batch = Batch.find_by!(public_id: batch_id)
     r_ok = batch.batch_rows.find_by!(caller_row_id: "r_ok")
-    # Submit r_ok once to upstream so Archive has it, persist search_id, then restart via HTTP /run
     first_res = SerpApi::Client.new(api_key: "dummy_local_key", base_url: upstream.base_url).submit_async(
       { engine: "google", q: "ok_query" },
       caller_row_id: "r_ok"
@@ -202,11 +187,9 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
       submitted_at: Time.current
     )
 
-    # 4. Run through the REAL Rails POST /api/v1/batches/:id/run endpoint
     post "/api/v1/batches/#{batch_id}/run", headers: headers, as: :json
     expect(response).to have_http_status(:ok)
 
-    # Sleep 1.1s and run again to let r_stuck cross sla_processing_seconds=1
     sleep 1.1
     post "/api/v1/batches/#{batch_id}/run", headers: headers, as: :json
     expect(response).to have_http_status(:ok)
@@ -217,17 +200,12 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
     expect(final_batch.dig("counts", "needs_review")).to eq(2)
     expect(final_batch.dig("counts", "stuck_sla")).to eq(1)
 
-    # 5. CRITICAL PROOF: Check ACTUAL HTTP request counts observed by controlled upstream server!
-    # r_ok resumed via Archive API (search count == 1, NOT 2!)
     expect(upstream.request_counts["search:ok_query"]).to eq(1)
-    # r_drop hit mid-flight TCP close; Net::HTTP max_retries=0 sent EXACTLY 1 HTTP request (NOT 2!)
     expect(upstream.request_counts["search:drop_mid_flight"]).to eq(1)
-    # r_500 hit generic HTTP 500 -> conservative quarantine with EXACTLY 1 HTTP request (NOT retried!)
     expect(upstream.request_counts["search:ambiguous_500"]).to eq(1)
     expect(upstream.request_counts["search:formula_row"]).to eq(1)
     expect(upstream.request_counts["search:stuck_forever"]).to eq(1)
 
-    # 6. Partial export preserves ALL 5 caller_row_ids in both CSV (formula-safe) and JSONL
     get "/api/v1/batches/#{batch_id}/export?format=csv", headers: headers
     expect(response).to have_http_status(:ok)
     csv_rows = CSV.parse(response.body, headers: true)
@@ -287,7 +265,6 @@ RSpec.describe "Controlled Upstream End-to-End Recovery", type: :request do
     end
     threads.each(&:join)
 
-    # Every slow query submitted EXACTLY ONCE across two concurrent workers, 0 hijacks, 1 webhook!
     expect(upstream.request_counts["search:slow_alpha"]).to eq(1)
     expect(upstream.request_counts["search:slow_beta"]).to eq(1)
     expect(upstream.request_counts["search:slow_gamma"]).to eq(1)

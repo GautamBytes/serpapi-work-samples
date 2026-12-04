@@ -126,7 +126,6 @@ RSpec.describe "Exports and Cursor Pagination" do
     expect(first["item_snippet"]).to eq("'  +malicious()")
     expect(first["item_position"]).to eq("1")
 
-    # JSONL retains unprefixed canonical JSON strings
     jsonl_first = JSON.parse(Exports::Streamer.new(scope: formula_batch.batch_rows, format: "jsonl").each_chunk.to_a.join.lines.first)
     expect(jsonl_first["caller_row_id"]).to eq("=row_1")
     expect(jsonl_first.dig("result", "organic_results", 0, "title")).to eq('=HYPERLINK("https://evil.example","Click")')

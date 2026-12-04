@@ -28,7 +28,6 @@ RSpec.describe Batches::WebhookDispatcher do
     expect(captured.first[:headers]["X-SerpApi-Signature"]).to eq(expected_sig)
     expect(captured.first[:headers]["X-SerpApi-Event"]).to eq("batch.completed")
 
-    # Replay succeeds once receiver recovers
     ok_sender = ->(_url, _body, _headers) { [200, nil] }
     replayed = described_class.new(http_sender: ok_sender, sleeper: ->(_s) {}, resolver: stub_resolver).replay!(delivery)
     expect(replayed.status).to eq("delivered")

@@ -18,7 +18,7 @@ For the schema tradeoff notes (including `@coopers`'s original `#1771` schemas u
 
 ## Tests & local fixture benchmark
 
-- **RSpec (`32 examples, 0 failures`):** Covers KG parsing, real Via Carota HTML parsing, controlled local HTTP contract tests for the full `place_id -> menu` chain (including delivery `503` + pickup `200`), consecutive-outage stale preservation, branch matching, auth/rate-limiting, and SPA routing/caching.
+- **RSpec (`31 examples, 0 failures`):** Covers KG parsing, real Via Carota HTML parsing, controlled local HTTP contract tests for the full `place_id -> menu` chain (including delivery `503` + pickup `200`), consecutive-outage stale preservation, branch matching, auth/rate-limiting, and SPA routing/caching.
 - **28-case fixture benchmark** (`bundle exec ruby bin/run_benchmark`): `1` real-HTML-backed case (Via Carota) + `27` synthetic test cases — `28/28` passing, `0` cross-branch merges, `0` price mismatches.
 
 ## Running it

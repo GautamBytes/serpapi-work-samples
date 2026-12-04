@@ -29,7 +29,6 @@ RSpec.describe "API v1 Bulk Search & Export", type: :request do
     batch_id = body.dig("batch", "id")
     expect(body["created"]).to be(true)
 
-    # Duplicate POST with same Idempotency-Key returns existing batch without duplicating rows
     post "/api/v1/batches",
          params: { name: "Agency CSV Batch", mode: "simulator", csv_content: csv },
          headers: { "Idempotency-Key" => "agency-csv-001" },
@@ -37,7 +36,6 @@ RSpec.describe "API v1 Bulk Search & Export", type: :request do
     expect(response).to have_http_status(:ok)
     expect(JSON.parse(response.body)["created"]).to be(false)
 
-    # Simulate crash immediately after persisting cust_2 search_id + automatic Archive recovery
     post "/api/v1/batches/#{batch_id}/simulate_crash_recovery",
          params: { crash_row_id: "cust_2" },
          as: :json
@@ -48,26 +46,22 @@ RSpec.describe "API v1 Bulk Search & Export", type: :request do
     expect(crash_body.dig("batch", "counts", "succeeded")).to eq(3)
     expect(crash_body.dig("batch", "counts", "needs_review")).to eq(1)
 
-    # Filter rows by status=needs_review (#125)
     get "/api/v1/batches/#{batch_id}/rows", params: { status: "needs_review" }
     expect(response).to have_http_status(:ok)
     rows_body = JSON.parse(response.body)
     expect(rows_body["rows"].map { |r| r["caller_row_id"] }).to eq(["cust_4"])
 
-    # Operator resolves cust_4 explicitly
     post "/api/v1/batches/#{batch_id}/rows/cust_4/resolve",
          params: { resolution_action: "mark_failed", reason: "Confirmed unbilled in dashboard" },
          as: :json
     expect(response).to have_http_status(:ok)
     expect(JSON.parse(response.body).dig("row", "status")).to eq("failed")
 
-    # Stream CSV export and verify all 4 caller_row_ids preserved
     get "/api/v1/batches/#{batch_id}/export", params: { format: "csv" }
     expect(response).to have_http_status(:ok)
     expect(response.headers["Content-Type"]).to include("text/csv")
     expect(response.body).to include("cust_1", "cust_2", "cust_3", "cust_4")
 
-    # Audit events present
     get "/api/v1/batches/#{batch_id}/audit_events"
     expect(response).to have_http_status(:ok)
     event_types = JSON.parse(response.body)["audit_events"].map { |e| e["event_type"] }

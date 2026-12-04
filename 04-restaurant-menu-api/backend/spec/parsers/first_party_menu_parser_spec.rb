@@ -27,7 +27,6 @@ RSpec.describe Parsers::FirstPartyMenuParser do
     tonnarelli = pasta["items"].find { |i| i["name"] == "tonnarelli" }
     expect(tonnarelli).to include("price" => 27.0, "price_text" => "$27", "description" => "cacio pepe")
 
-    # Verify multi-price wine variants ($19 $29 $76 -> Glass / Quartino / Bottle) and "$ 270" quirk
     bianci = parsed["menus"][1]["categories"].find { |c| c["name"] == "Bianci" }
     arneis = bianci["items"].find { |i| i["name"].include?("Langhe Arneis") }
     expect(arneis["variants"].map { |v| [v["label"], v["price"]] }).to eq([
@@ -39,7 +38,6 @@ RSpec.describe Parsers::FirstPartyMenuParser do
     pepe = bianci["items"].find { |i| i["name"].include?("Emidio Pepe") }
     expect(pepe["price"]).to eq(270.0)
 
-    # Verify Aperitivi attaches following description paragraph instead of creating phantom dishes
     aperitivi = parsed["menus"][1]["categories"].find { |c| c["name"] == "Aperitivi" }
     expect(aperitivi["items"].size).to eq(4)
     expect(aperitivi["items"].first).to include("name" => "SBAGLIATO", "price" => 19.0, "description" => "Campari, vermouth & Prosecco")

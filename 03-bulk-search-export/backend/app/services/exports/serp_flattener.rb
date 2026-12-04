@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
 module Exports
-  # Flattens heterogeneous SerpApi engine payloads (google, google_maps, google_shopping, etc.)
-  # into a uniform analyst-ready tabular schema while GUARANTEEING lossless retention of
-  # failed, stuck_sla, needs_review, pending, and zero-result rows with their caller_row_id.
   class SerpFlattener
     FORMULA_TRIGGER_REGEX = /\A[\s]*[=+\-@\t\r]/
 

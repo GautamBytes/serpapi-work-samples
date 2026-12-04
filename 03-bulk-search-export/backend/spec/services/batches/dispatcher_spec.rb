@@ -41,7 +41,6 @@ RSpec.describe Batches::Dispatcher do
       sla_processing_seconds: 60
     ).batch
 
-    # Phase 1: Worker crashes immediately AFTER persisting search_id on seo_07
     expect do
       described_class.new(
         batch: batch,
@@ -56,11 +55,9 @@ RSpec.describe Batches::Dispatcher do
     expect(row7_after_crash.serpapi_search_id).to be_present
     expect(simulator.submission_count_for("seo_07")).to eq(1)
 
-    # Also simulate a second worker that died MID-REQUEST on seo_09 before search_id was stored
     row9 = batch.batch_rows.find_by!(caller_row_id: "seo_09")
     row9.update!(status: "dispatching", submission_attempts: 1, serpapi_search_id: nil)
 
-    # Phase 2: Fresh worker restarts, resumes seo_07 via free Archive API, and drains remaining rows
     current_time = Time.current
     clock = -> { current_time }
 
@@ -71,7 +68,6 @@ RSpec.describe Batches::Dispatcher do
       clock: clock
     ).run!
 
-    # Phase 3: Advance clock past batch.sla_processing_seconds (simulating >24h stuck Processing #4227)
     current_time += 120
     described_class.new(
       batch: batch.reload,
@@ -83,45 +79,37 @@ RSpec.describe Batches::Dispatcher do
     batch.reload
     expect(batch.status).to eq("completed_with_issues")
 
-    # 1. Crash-after-ID row resumed via free Archive API with EXACTLY 1 upstream submission
     row7 = batch.batch_rows.find_by!(caller_row_id: "seo_07")
     expect(row7.status).to eq("succeeded")
     expect(simulator.submission_count_for("seo_07")).to eq(1)
     expect(batch.audit_events.where(batch_row: row7, event_type: "row_crash_recovered")).to exist
 
-    # 2. Pre-ID crash row quarantined to needs_review with ZERO extra upstream submissions
     expect(row9.reload.status).to eq("needs_review")
     expect(row9.error_code).to eq("worker_crash_before_id_persisted")
     expect(simulator.submission_count_for("seo_09")).to eq(0)
 
-    # 3. Pre-ID disconnect row (serpapi-javascript #62) quarantined with EXACTLY 1 upstream submission
     row12 = batch.batch_rows.find_by!(caller_row_id: "seo_12")
     expect(row12.status).to eq("needs_review")
     expect(row12.error_code).to eq("ambiguous_submission_timeout")
     expect(simulator.submission_count_for("seo_12")).to eq(1)
 
-    # 4. Explicit 429 & 503 (#4643) recovered cleanly to succeeded with 1 accepted submission each
     expect(batch.batch_rows.find_by!(caller_row_id: "seo_03").status).to eq("succeeded")
     expect(batch.batch_rows.find_by!(caller_row_id: "seo_04").status).to eq("succeeded")
     expect(simulator.submission_count_for("seo_03")).to eq(1)
     expect(simulator.submission_count_for("seo_04")).to eq(1)
 
-    # 5. Stuck Processing row (#4227) escalated to stuck_sla with search_id & inspect URL intact
     row16 = batch.batch_rows.find_by!(caller_row_id: "seo_16")
     expect(row16.status).to eq("stuck_sla")
     expect(row16.serpapi_search_id).to be_present
     expect(row16.serpapi_inspect_url).to include(row16.serpapi_search_id)
     expect(simulator.submission_count_for("seo_16")).to eq(1)
 
-    # 6. Hard search error recorded cleanly
     row19 = batch.batch_rows.find_by!(caller_row_id: "seo_19")
     expect(row19.status).to eq("failed")
     expect(row19.error_code).to eq("serpapi_search_error")
 
-    # 7. Every single submitted row has upstream_submit_count <= 1 (ZERO duplicate billing!)
     expect(simulator.all_submission_counts.values).to all(eq(1))
 
-    # 8. Operator attaches the search_id from SerpApi dashboard to row12 -> recovers via free Archive API (0 extra credits!)
     recovered_id = simulator.search_ids_for("seo_12").first
     Batches::OperatorActions.new(batch: batch, row: row12).resolve!(
       action: "attach_search_id",
