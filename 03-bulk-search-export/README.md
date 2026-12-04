@@ -16,6 +16,7 @@ If you want the deeper internal architecture notes (MongoDB/S3 sketch and a prop
 
 - **RSpec (`44 examples, 0 failures`):** Covers unit/request specs, auth & owner isolation, SSRF/IP pinning, lease races, webhook deadline/recheck behavior, CSV log filtering, and real local `TCPServer` upstream recovery tests.
 - **10,000-row simulator stress script** (`bundle exec ruby bin/stress_test`): Runs against the in-process simulator with injected TCP drops, stuck-`Processing` rows, 429/503s, and a mid-batch crash — finishes with `0` duplicate-billed rows.
+- **Live SerpApi smoke check:** Verified a 2-row live batch (`google` + `google_maps`) against `https://serpapi.com` (`async=true` -> real `search_id`s -> free Search Archive poll -> CSV/JSONL export) with exactly `2` credits spent and zero credential leakage.
 
 ## Running it
 

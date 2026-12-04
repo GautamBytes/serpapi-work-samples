@@ -2,7 +2,7 @@
 
 I put together four small projects around SerpApi's codebase and public roadmap before reaching out: two fixes for SerpApi's Ruby HTML parser challenges, plus two working Rails 8 + React prototypes based on open customer requests.
 
-Everything runs locally with zero live API calls required (fixtures, controlled local HTTP stubs, and Docker configs included). All four test suites pass (**116 RSpec examples, 0 failures**).
+Everything runs locally with zero live API calls required (fixtures, controlled local HTTP stubs, and Docker configs included). All four test suites pass (**116 RSpec examples, 0 failures**), and both prototypes were also smoke-tested end-to-end against live `serpapi.com` using a free account.
 
 ---
 

@@ -19,6 +19,10 @@ module SerpApi
       raise Error, "SERPAPI_API_KEY is required for live mode" if @api_key.strip.empty?
 
       maps_res = get_serpapi(engine: "google_maps", type: "place", place_id: place_id)
+      if maps_res["error"].present?
+        raise Error, sanitize_error(maps_res["error"].to_s)
+      end
+
       place_raw = maps_res["place_results"] || {}
       place = {
         "google_place_id" => place_id,

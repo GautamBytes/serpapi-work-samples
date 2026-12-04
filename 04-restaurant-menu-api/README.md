@@ -20,6 +20,7 @@ For the schema tradeoff notes (including `@coopers`'s original `#1771` schemas u
 
 - **RSpec (`31 examples, 0 failures`):** Covers KG parsing, real Via Carota HTML parsing, controlled local HTTP contract tests for the full `place_id -> menu` chain (including delivery `503` + pickup `200`), consecutive-outage stale preservation, branch matching, auth/rate-limiting, and SPA routing/caching.
 - **28-case fixture benchmark** (`bundle exec ruby bin/run_benchmark`): `1` real-HTML-backed case (Via Carota) + `27` synthetic test cases — `28/28` passing, `0` cross-branch merges, `0` price mismatches.
+- **Live SerpApi smoke check:** Verified live `place_id -> menu` on Via Carota NYC (`ChIJr7FOf5NZwokRu3CDYtzVmuQ`) across `google_maps` -> `google_maps_order_providers` -> `doordash_store` -> `yelp`/`yelp_place` (`full_menu=true`) -> `extract`; both DoorDash and Yelp passed `EntityMatcher` at `1.0` confidence (reconciling `61` items across `2` menus, `32` priced from DoorDash as `unknown_doordash` since the same store ID appeared under both pickup and delivery, while isolating a live `HTTP 503` on `extract`).
 
 ## Running it
 
