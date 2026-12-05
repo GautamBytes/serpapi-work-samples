@@ -409,6 +409,8 @@ label input,
 label textarea,
 select,
 .filter-bar input {
+  width: 100%;
+  min-width: 0;
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--text);
@@ -473,8 +475,12 @@ label textarea {
 
 .row-two {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
+}
+
+.row-two > label {
+  min-width: 0;
 }
 
 /* Tactile Vercel buttons */
