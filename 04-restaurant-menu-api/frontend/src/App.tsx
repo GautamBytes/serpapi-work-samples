@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Utensils,
@@ -48,6 +51,8 @@ const SAMPLE_KG_HTML = `<div data-attrid="kc:/local:menu" data-place-id="ChIJmul
 export default function App() {
   const [navTab, setNavTab] = useState<"playground" | "benchmark" | "kg_parser">("playground");
   const [places, setPlaces] = useState<PlaceListItem[]>([]);
+  const [placeSearch, setPlaceSearch] = useState("");
+  const [dishSearch, setDishSearch] = useState("");
   const [selectedPlaceId, setSelectedPlaceId] = useState("ChIJ56aP6JVZwokR5z7-kL9w9vE");
   const [livePlaceId, setLivePlaceId] = useState("");
   const [operatorToken, setOperatorToken] = useState("");
@@ -62,25 +67,40 @@ export default function App() {
   const [kgOutput, setKgOutput] = useState<Record<string, unknown> | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadSelectedMenu = useCallback(async (placeId: string, mode: "fixture" | "live" = "fixture") => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetchMenu(placeId, mode, apiKey, operatorToken);
-      setMenuData(res);
-      setActiveMenuIdx(0);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [apiKey, operatorToken]);
+  const copyText = useCallback((key: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1400);
+  }, []);
+
+  const loadSelectedMenu = useCallback(
+    async (placeId: string, mode: "fixture" | "live" = "fixture") => {
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetchMenu(placeId, mode, apiKey, operatorToken);
+        setMenuData(res);
+        setActiveMenuIdx(0);
+        setDishSearch("");
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [apiKey, operatorToken]
+  );
 
   useEffect(() => {
-    listPlaces().then((r) => setPlaces(r.places)).catch((e) => setError((e as Error).message));
-    fetchBenchmark().then(setBenchmark).catch(() => {});
+    listPlaces()
+      .then((r) => setPlaces(r.places))
+      .catch((e) => setError((e as Error).message));
+    fetchBenchmark()
+      .then(setBenchmark)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -114,376 +134,559 @@ export default function App() {
     }
   }
 
+  const filteredPlaces = useMemo(() => {
+    const q = placeSearch.trim().toLowerCase();
+    if (!q) return places;
+    return places.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.google_place_id.toLowerCase().includes(q)
+    );
+  }, [places, placeSearch]);
+
   const canonical = menuData?.canonical_menu;
   const activeMenu = canonical?.menus[activeMenuIdx];
 
+  const filteredCategories = useMemo(() => {
+    if (!activeMenu) return [];
+    const q = dishSearch.trim().toLowerCase();
+    if (!q) return activeMenu.categories;
+    return activeMenu.categories
+      .map((cat) => ({
+        ...cat,
+        items: cat.items.filter(
+          (it) =>
+            it.name.toLowerCase().includes(q) ||
+            (it.description && it.description.toLowerCase().includes(q)) ||
+            cat.name.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((cat) => cat.items.length > 0);
+  }, [activeMenu, dishSearch]);
+
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo"><Utensils size={18} /></div>
-          <div>
-            <h1>SerpApi — Native Restaurant Menu API (#1771)</h1>
-            <p className="subtitle">
-              Dual-layer prototype: Ruby KG HTML Parser + Live Multi-Source Reconciler (Maps, Nov 2026 Order Providers &amp; DoorDash Store, Yelp, Extract)
-            </p>
+    <>
+      <div className="topbar-wrap">
+        <header className="topbar">
+          <div className="brand">
+            <div className="logo">
+              <Utensils size={15} />
+            </div>
+            <div className="breadcrumb">
+              <span className="crumb-muted">SerpApi</span>
+              <span className="slash">/</span>
+              <span className="crumb-current">Restaurant Menu API</span>
+              <span className="env-chip">#1771</span>
+            </div>
           </div>
+          <nav className="nav-pills" aria-label="Primary sections">
+            <button
+              type="button"
+              className={navTab === "playground" ? "active" : ""}
+              onClick={() => setNavTab("playground")}
+            >
+              <Utensils size={13} /> Menu Playground
+            </button>
+            <button
+              type="button"
+              className={navTab === "benchmark" ? "active" : ""}
+              onClick={() => setNavTab("benchmark")}
+            >
+              <BarChart3 size={13} /> 28-Restaurant Benchmark
+            </button>
+            <button
+              type="button"
+              className={navTab === "kg_parser" ? "active" : ""}
+              onClick={() => setNavTab("kg_parser")}
+            >
+              <Code2 size={13} /> Layer A: KG HTML Parser
+            </button>
+          </nav>
+        </header>
+      </div>
+
+      <div className="shell">
+        <div className="page-intro">
+          <h1>Restaurant Menu API</h1>
+          <p className="subtitle">
+            Google KG HTML parser + multi-source reconciler (Maps, Order Providers, DoorDash Store, Yelp, Extract)
+          </p>
         </div>
-        <div className="nav-pills">
-          <button type="button" className={navTab === "playground" ? "active" : ""} onClick={() => setNavTab("playground")}>
-            <Utensils size={14} /> Menu Playground
-          </button>
-          <button type="button" className={navTab === "benchmark" ? "active" : ""} onClick={() => setNavTab("benchmark")}>
-            <BarChart3 size={14} /> 28-Restaurant Benchmark
-          </button>
-          <button type="button" className={navTab === "kg_parser" ? "active" : ""} onClick={() => setNavTab("kg_parser")}>
-            <Code2 size={14} /> Layer A: KG HTML Parser
-          </button>
-        </div>
-      </header>
 
-      {error && (
-        <div className="error-banner">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)}>×</button>
-        </div>
-      )}
+        {error && (
+          <div className="error-banner">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
+              ×
+            </button>
+          </div>
+        )}
 
-      {navTab === "playground" && (
-        <main className="layout">
-          <aside className="card sidebar">
-            <h2>Live place_id Lookup</h2>
-            <div className="live-box">
-              <input
-                placeholder="Google place_id (e.g. ChIJ...)"
-                value={livePlaceId}
-                onChange={(e) => setLivePlaceId(e.target.value)}
-              />
-              <input
-                type="password"
-                placeholder="MENU_API_TOKEN (when configured)"
-                aria-label="Menu Operator Token"
-                value={operatorToken}
-                onChange={(e) => setOperatorToken(e.target.value)}
-              />
-              <input
-                type="password"
-                placeholder="X-SerpApi-Key (optional if server key set)"
-                aria-label="SerpApi Key"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={busy || !livePlaceId.trim() || (!apiKey.trim() && !operatorToken.trim())}
-                onClick={() => loadSelectedMenu(livePlaceId.trim(), "live")}
-              >
-                Query Live SerpApi
-              </button>
-            </div>
+        <div key={navTab} className="fade-panel">
+          {navTab === "playground" && (
+            <main className="layout">
+              <aside className="card sidebar">
+                <h2>Live place_id Lookup</h2>
+                <div className="live-box">
+                  <input
+                    placeholder="Google place_id (e.g. ChIJr7FOf5...)"
+                    value={livePlaceId}
+                    onChange={(e) => setLivePlaceId(e.target.value)}
+                  />
+                  <input
+                    type="password"
+                    placeholder="MENU_API_TOKEN (when configured)"
+                    aria-label="Menu Operator Token"
+                    value={operatorToken}
+                    onChange={(e) => setOperatorToken(e.target.value)}
+                  />
+                  <input
+                    type="password"
+                    placeholder="X-SerpApi-Key"
+                    aria-label="SerpApi Key"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busy || !livePlaceId.trim() || (!apiKey.trim() && !operatorToken.trim())}
+                    onClick={() => loadSelectedMenu(livePlaceId.trim(), "live")}
+                  >
+                    {busy ? <RefreshCw size={13} className="spin" /> : null}
+                    Query Live SerpApi
+                  </button>
+                </div>
 
-            <h3>Evaluation Restaurants ({places.length})</h3>
-            <div className="place-list">
-              {places.map((p) => (
-                <button
-                  key={p.google_place_id}
-                  type="button"
-                  className={`place-btn ${selectedPlaceId === p.google_place_id ? "selected" : ""}`}
-                  onClick={() => setSelectedPlaceId(p.google_place_id)}
-                >
-                  <div className="place-name">{p.name}</div>
-                  <div className="place-meta">
-                    <span className="tag">{p.category}</span>{" "}
-                    <span className="tag">
-                      {p.fixture_origin === "real_downloaded_html_with_synthetic_overlays" ? "real HTML + overlays" : "synthetic"}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </aside>
-
-          <section className="card main-panel">
-            {!canonical ? (
-              <div className="muted">Loading menu...</div>
-            ) : (
-              <>
-                <div className="panel-head">
-                  <div>
-                    <h2>{canonical.place.name}</h2>
-                    <div className="muted small">
-                      <code>{canonical.google_place_id}</code> · {canonical.place.address}
-                    </div>
-                  </div>
-                  <div className="head-actions">
-                    <div className="seg">
-                      <button type="button" className={viewMode === "rich" ? "active" : ""} onClick={() => setViewMode("rich")}>
-                        Provenance &amp; Context View
-                      </button>
-                      <button type="button" className={viewMode === "schema_1771" ? "active" : ""} onClick={() => setViewMode("schema_1771")}>
-                        #1771 Strict Schema JSON
-                      </button>
-                    </div>
-                    <button type="button" className="btn-warn" disabled={busy} onClick={handlePartialRefresh}>
-                      <RefreshCw size={14} /> Simulate Partial Refresh Outage
+                <h3>Evaluation Restaurants ({filteredPlaces.length})</h3>
+                <div className="search-wrap">
+                  <Search size={13} />
+                  <input
+                    placeholder="Filter restaurants or categories..."
+                    value={placeSearch}
+                    onChange={(e) => setPlaceSearch(e.target.value)}
+                  />
+                </div>
+                <div className="place-list">
+                  {filteredPlaces.map((p) => (
+                    <button
+                      key={p.google_place_id}
+                      type="button"
+                      className={`place-btn ${selectedPlaceId === p.google_place_id ? "selected" : ""}`}
+                      onClick={() => setSelectedPlaceId(p.google_place_id)}
+                    >
+                      <div className="place-name">{p.name}</div>
+                      <div className="place-meta">
+                        <span className="tag">{p.category}</span>
+                        <span className="tag">
+                          {p.fixture_origin === "real_downloaded_html_with_synthetic_overlays"
+                            ? "real HTML + overlays"
+                            : "synthetic"}
+                        </span>
+                      </div>
                     </button>
-                  </div>
-                </div>
-
-                <div className="kpi-row">
-                  <div className="kpi">
-                    <div className="kpi-v">{canonical.menu_status}</div>
-                    <div className="kpi-l">Menu Status</div>
-                  </div>
-                  <div className="kpi ok">
-                    <div className="kpi-v">{canonical.source_coverage.length}</div>
-                    <div className="kpi-l">Verified Sources</div>
-                  </div>
-                  <div className="kpi warn">
-                    <div className="kpi-v">{canonical.rejected_sources.length}</div>
-                    <div className="kpi-l">Branches Rejected</div>
-                  </div>
-                  <div className="kpi err">
-                    <div className="kpi-v">{canonical.conflicts.length}</div>
-                    <div className="kpi-l">Conflicts Abstained</div>
-                  </div>
-                  <div className="kpi accent">
-                    <div className="kpi-v">
-                      {canonical.delivery_markup_summary.avg_markup_pct != null
-                        ? `+${canonical.delivery_markup_summary.avg_markup_pct}%`
-                        : "—"}
-                    </div>
-                    <div className="kpi-l">Avg DoorDash Markup</div>
-                  </div>
-                  <div className="kpi stale">
-                    <div className="kpi-v">{canonical.refresh_metadata.stale_items_preserved}</div>
-                    <div className="kpi-l">Stale Preserved</div>
-                  </div>
-                </div>
-
-                {canonical.refresh_metadata.partial_refresh && (
-                  <div className="notice stale-notice">
-                    <AlertTriangle size={15} />
-                    <span>
-                      <strong>Partial refresh detected</strong> ({canonical.failed_sources.map((f) => `${f.source}: ${f.error}`).join(", ")}).
-                      Preserved <strong>{canonical.refresh_metadata.stale_items_preserved}</strong> unseen dishes as <code>freshness: "stale"</code> (0 deleted) and tracked{" "}
-                      <strong>{canonical.refresh_metadata.price_changes.length}</strong> verified price change(s).
-                    </span>
-                  </div>
-                )}
-
-                {canonical.rejected_sources.length > 0 && (
-                  <div className="notice reject-notice">
-                    <ShieldCheck size={15} />
-                    <span>
-                      <strong>Identity Gate rejected {canonical.rejected_sources.length} wrong-branch source(s):</strong>{" "}
-                      {canonical.rejected_sources.map((r) => `${r.source} (${r.candidate_address}) — ${r.reasons.join(", ")}`).join(" | ")}
-                    </span>
-                  </div>
-                )}
-
-                {canonical.conflicts.length > 0 && (
-                  <div className="notice conflict-notice">
-                    <ShieldAlert size={15} />
-                    <span>
-                      <strong>Deliberately abstained on {canonical.conflicts.length} same-context price conflict(s):</strong>{" "}
-                      {canonical.conflicts
-                        .map((c) => `${c.item_name} (${c.price_context}: ${c.competing_claims.map((x) => `$${x.price} ${x.source}`).join(" vs ")})`)
-                        .join(" | ")}
-                    </span>
-                  </div>
-                )}
-
-                <div className="source-strip">
-                  {canonical.source_coverage.map((s, idx) => (
-                    <span key={idx} className="source-pill">
-                      <CheckCircle2 size={12} /> {s.source} · <em>{s.price_context}</em> (conf {s.identity_confidence})
-                    </span>
                   ))}
                 </div>
+              </aside>
 
-                {viewMode === "schema_1771" ? (
-                  <pre className="json-view">{JSON.stringify(menuData.schema_1771_compatible, null, 2)}</pre>
-                ) : canonical.menus.length === 0 ? (
-                  <div className="empty-box">
-                    No structured menu items published (`menu_status: {canonical.menu_status}`).
-                    {canonical.highlights.length > 0 && (
-                      <div>Highlights discovered: {canonical.highlights.map((h) => h.name).join(", ")}</div>
-                    )}
-                  </div>
+              <section className="card main-panel">
+                {!canonical ? (
+                  <div className="empty-box">Loading menu...</div>
                 ) : (
-                  <>
-                    <div className="menu-tabs">
-                      {canonical.menus.map((m, idx) => (
-                        <button
-                          key={m.name}
-                          type="button"
-                          className={activeMenuIdx === idx ? "active" : ""}
-                          onClick={() => setActiveMenuIdx(idx)}
-                        >
-                          {m.name} ({m.categories.reduce((acc, c) => acc + c.items.length, 0)})
+                  <div key={canonical.google_place_id} className="fade-panel">
+                    <div className="panel-head">
+                      <div>
+                        <h2 style={{ marginBottom: 4 }}>{canonical.place.name}</h2>
+                        <div className="place-subline muted small">
+                          <code>{canonical.google_place_id}</code>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => copyText("place_id", canonical.google_place_id)}
+                          >
+                            {copiedKey === "place_id" ? <Check size={11} /> : <Copy size={11} />}
+                            {copiedKey === "place_id" ? "Copied" : "Copy"}
+                          </button>
+                          {canonical.place.address && <span>· {canonical.place.address}</span>}
+                        </div>
+                      </div>
+                      <div className="head-actions">
+                        <div className="seg" role="group" aria-label="View mode">
+                          <button
+                            type="button"
+                            className={viewMode === "rich" ? "active" : ""}
+                            onClick={() => setViewMode("rich")}
+                          >
+                            Provenance View
+                          </button>
+                          <button
+                            type="button"
+                            className={viewMode === "schema_1771" ? "active" : ""}
+                            onClick={() => setViewMode("schema_1771")}
+                          >
+                            #1771 JSON
+                          </button>
+                        </div>
+                        <button type="button" className="btn-warn" disabled={busy} onClick={handlePartialRefresh}>
+                          <RefreshCw size={13} className={busy ? "spin" : ""} /> Simulate Outage Refresh
                         </button>
+                      </div>
+                    </div>
+
+                    <div className="kpi-row">
+                      <div className="kpi">
+                        <div className="kpi-v">{canonical.menu_status}</div>
+                        <div className="kpi-l">Menu Status</div>
+                      </div>
+                      <div className="kpi ok">
+                        <div className="kpi-v">{canonical.source_coverage.length}</div>
+                        <div className="kpi-l">Verified Sources</div>
+                      </div>
+                      <div className="kpi warn">
+                        <div className="kpi-v">{canonical.rejected_sources.length}</div>
+                        <div className="kpi-l">Branches Rejected</div>
+                      </div>
+                      <div className="kpi err">
+                        <div className="kpi-v">{canonical.conflicts.length}</div>
+                        <div className="kpi-l">Conflicts Abstained</div>
+                      </div>
+                      <div className="kpi accent">
+                        <div className="kpi-v">
+                          {canonical.delivery_markup_summary.avg_markup_pct != null
+                            ? `+${canonical.delivery_markup_summary.avg_markup_pct}%`
+                            : "—"}
+                        </div>
+                        <div className="kpi-l">Avg DoorDash Markup</div>
+                      </div>
+                      <div className="kpi stale">
+                        <div className="kpi-v">{canonical.refresh_metadata.stale_items_preserved}</div>
+                        <div className="kpi-l">Stale Preserved</div>
+                      </div>
+                    </div>
+
+                    {canonical.refresh_metadata.partial_refresh && (
+                      <div className="notice stale-notice">
+                        <AlertTriangle size={15} />
+                        <span>
+                          <strong>Partial refresh detected</strong> (
+                          {canonical.failed_sources.map((f) => `${f.source}: ${f.error}`).join(", ")}). Preserved{" "}
+                          <strong>{canonical.refresh_metadata.stale_items_preserved}</strong> unseen dishes as{" "}
+                          <code>freshness: "stale"</code> (0 deleted) and tracked{" "}
+                          <strong>{canonical.refresh_metadata.price_changes.length}</strong> verified price change(s).
+                        </span>
+                      </div>
+                    )}
+
+                    {canonical.rejected_sources.length > 0 && (
+                      <div className="notice reject-notice">
+                        <ShieldCheck size={15} />
+                        <span>
+                          <strong>Identity Gate rejected {canonical.rejected_sources.length} wrong-branch source(s):</strong>{" "}
+                          {canonical.rejected_sources
+                            .map((r) => `${r.source} (${r.candidate_address}) — ${r.reasons.join(", ")}`)
+                            .join(" | ")}
+                        </span>
+                      </div>
+                    )}
+
+                    {canonical.conflicts.length > 0 && (
+                      <div className="notice conflict-notice">
+                        <ShieldAlert size={15} />
+                        <span>
+                          <strong>Deliberately abstained on {canonical.conflicts.length} same-context price conflict(s):</strong>{" "}
+                          {canonical.conflicts
+                            .map(
+                              (c) =>
+                                `${c.item_name} (${c.price_context}: ${c.competing_claims
+                                  .map((x) => `$${x.price} ${x.source}`)
+                                  .join(" vs ")})`
+                            )
+                            .join(" | ")}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="source-strip">
+                      {canonical.source_coverage.map((s, idx) => (
+                        <span key={idx} className="source-pill">
+                          <CheckCircle2 size={12} /> {s.source} · {s.price_context} (conf {s.identity_confidence})
+                        </span>
                       ))}
                     </div>
 
-                    {activeMenu?.categories.map((cat) => (
-                      <div key={cat.name} className="cat-block">
-                        <h4>
-                          {cat.name} <span className="muted small">({cat.items.length})</span>
-                        </h4>
-                        <div className="items-grid">
-                          {cat.items.map((item) => (
-                            <div key={item.name} className={`item-card ${item.freshness} ${item.needs_review ? "conflict" : ""}`}>
-                              <div className="item-top">
-                                <strong>{item.name}</strong>
-                                <div className="badges">
-                                  {item.freshness === "stale" && <span className="badge stale">STALE</span>}
-                                  {item.previous_price != null && (
-                                    <span className="badge changed">was ${item.previous_price}</span>
-                                  )}
-                                  {item.needs_review && <span className="badge conflict">ABSTAINED</span>}
-                                  {item.delivery_markup_pct != null && (
-                                    <span className="badge markup">DoorDash +{item.delivery_markup_pct}%</span>
-                                  )}
-                                </div>
-                              </div>
-                              {item.description && <p className="desc">{item.description}</p>}
-                              <div className="prices-row">
-                                {Object.entries(item.prices_by_context).map(([ctx, claim]) => (
-                                  <span key={ctx} className={`price-chip ${claim.status} ${claim.freshness === "stale" ? "stale" : ""}`}>
-                                    <strong>{ctx}{claim.freshness === "stale" ? " (stale)" : ""}:</strong>{" "}
-                                    {claim.status === "abstained_conflict"
-                                      ? `CONFLICT (${claim.competing_claims?.map((c) => `$${c.price} ${c.source}`).join(" vs ")})`
-                                      : claim.price_text || (claim.price != null ? `$${claim.price}` : "Unpriced")}
-                                  </span>
-                                ))}
-                                {Object.keys(item.prices_by_context).length === 0 && (
-                                  <span className="price-chip unpriced">Unpriced</span>
-                                )}
-                              </div>
-                              {item.variants && item.variants.length > 0 && (
-                                <div className="variants-row">
-                                  {item.variants.map((v) => (
-                                    <span key={v.label} className={`variant-chip ${v.freshness === "stale" ? "stale" : ""}`}>
-                                      {v.label}{v.freshness === "stale" ? " (stale)" : ""}: {v.price_text || `$${v.price}`}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                              <div className="prov-line">
-                                Sources: {item.provenance.map((p) => p.source).join(", ")}
-                              </div>
-                            </div>
-                          ))}
+                    <div key={viewMode} className="fade-panel">
+                      {viewMode === "schema_1771" ? (
+                        <div className="json-wrap">
+                          <button
+                            type="button"
+                            className="btn-ghost json-copy"
+                            onClick={() =>
+                              copyText("schema_1771", JSON.stringify(menuData.schema_1771_compatible, null, 2))
+                            }
+                          >
+                            {copiedKey === "schema_1771" ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedKey === "schema_1771" ? "Copied JSON" : "Copy JSON"}
+                          </button>
+                          <pre className="json-view">{JSON.stringify(menuData.schema_1771_compatible, null, 2)}</pre>
                         </div>
-                      </div>
-                    ))}
-                  </>
+                      ) : canonical.menus.length === 0 ? (
+                        <div className="empty-box">
+                          No structured menu items published (<code>menu_status: {canonical.menu_status}</code>).
+                          {canonical.highlights.length > 0 && (
+                            <div style={{ marginTop: 8 }}>
+                              Highlights discovered: {canonical.highlights.map((h) => h.name).join(", ")}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="menu-bar">
+                            <div className="menu-tabs" role="tablist">
+                              {canonical.menus.map((m, idx) => (
+                                <button
+                                  key={m.name}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={activeMenuIdx === idx}
+                                  className={activeMenuIdx === idx ? "active" : ""}
+                                  onClick={() => setActiveMenuIdx(idx)}
+                                >
+                                  {m.name} ({m.categories.reduce((acc, c) => acc + c.items.length, 0)})
+                                </button>
+                              ))}
+                            </div>
+                            <div className="search-wrap dish-filter">
+                              <Search size={13} />
+                              <input
+                                placeholder="Filter dishes..."
+                                value={dishSearch}
+                                onChange={(e) => setDishSearch(e.target.value)}
+                              />
+                            </div>
+                          </div>
+
+                          <div key={`${activeMenuIdx}-${dishSearch ? "filtered" : "all"}`} className="fade-panel">
+                            {filteredCategories.length === 0 ? (
+                              <div className="empty-box">No dishes match "{dishSearch}".</div>
+                            ) : (
+                              filteredCategories.map((cat) => (
+                                <div key={cat.name} className="cat-block">
+                                  <h4>
+                                    {cat.name} <span className="muted small">({cat.items.length})</span>
+                                  </h4>
+                                  <div className="items-grid">
+                                    {cat.items.map((item) => (
+                                      <div
+                                        key={item.name}
+                                        className={`item-card ${item.freshness} ${item.needs_review ? "conflict" : ""}`}
+                                      >
+                                        <div className="item-top">
+                                          <strong>{item.name}</strong>
+                                          <div className="badges">
+                                            {item.freshness === "stale" && <span className="badge stale">STALE</span>}
+                                            {item.previous_price != null && (
+                                              <span className="badge changed">was ${item.previous_price}</span>
+                                            )}
+                                            {item.needs_review && <span className="badge conflict">ABSTAINED</span>}
+                                            {item.delivery_markup_pct != null && (
+                                              <span className="badge markup">DoorDash +{item.delivery_markup_pct}%</span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        {item.description && <p className="desc">{item.description}</p>}
+                                        <div className="prices-row">
+                                          {Object.entries(item.prices_by_context).map(([ctx, claim]) => (
+                                            <span
+                                              key={ctx}
+                                              className={`price-chip ${claim.status} ${
+                                                claim.freshness === "stale" ? "stale" : ""
+                                              }`}
+                                            >
+                                              <strong>
+                                                {ctx}
+                                                {claim.freshness === "stale" ? " (stale)" : ""}:
+                                              </strong>{" "}
+                                              {claim.status === "abstained_conflict"
+                                                ? `CONFLICT (${claim.competing_claims
+                                                    ?.map((c) => `$${c.price} ${c.source}`)
+                                                    .join(" vs ")})`
+                                                : claim.price_text || (claim.price != null ? `$${claim.price}` : "Unpriced")}
+                                            </span>
+                                          ))}
+                                          {Object.keys(item.prices_by_context).length === 0 && (
+                                            <span className="price-chip unpriced">Unpriced</span>
+                                          )}
+                                        </div>
+                                        {item.variants && item.variants.length > 0 && (
+                                          <div className="variants-row">
+                                            {item.variants.map((v) => (
+                                              <span
+                                                key={v.label}
+                                                className={`variant-chip ${v.freshness === "stale" ? "stale" : ""}`}
+                                              >
+                                                {v.label}
+                                                {v.freshness === "stale" ? " (stale)" : ""}: {v.price_text || `$${v.price}`}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+                                        <div className="prov-line">
+                                          Sources: {item.provenance.map((p) => p.source).join(", ")}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
-              </>
-            )}
-          </section>
-        </main>
-      )}
+              </section>
+            </main>
+          )}
 
-      {navTab === "benchmark" && benchmark && (
-        <section className="card">
-          <h2>28-Case Local Fixture Evaluation Benchmark</h2>
-          <p className="muted small" style={{ marginBottom: "1rem" }}>
-            {benchmark.summary.data_provenance_note}
-          </p>
-          <div className="kpi-row">
-            <div className="kpi ok">
-              <div className="kpi-v">{benchmark.summary.cases_passed}/{benchmark.summary.restaurants_evaluated}</div>
-              <div className="kpi-l">Pass Rate ({benchmark.summary.pass_rate_pct}%)</div>
-            </div>
-            <div className="kpi ok">
-              <div className="kpi-v">{benchmark.summary.wrong_merges}</div>
-              <div className="kpi-l">Wrong Merges</div>
-            </div>
-            <div className="kpi ok">
-              <div className="kpi-v">{benchmark.summary.wrong_prices}</div>
-              <div className="kpi-l">Price Assertion Mismatches</div>
-            </div>
-            <div className="kpi warn">
-              <div className="kpi-v">{benchmark.summary.actual_cross_branch_rejections}/{benchmark.summary.expected_cross_branch_rejections}</div>
-              <div className="kpi-l">Cross-Branch Rejected ({benchmark.summary.cross_branch_rejection_rate_pct}%)</div>
-            </div>
-            <div className="kpi err">
-              <div className="kpi-v">{benchmark.summary.actual_abstentions}/{benchmark.summary.expected_abstentions}</div>
-              <div className="kpi-l">Conflicts Abstained ({benchmark.summary.abstention_rate_pct}%)</div>
-            </div>
-            <div className="kpi accent">
-              <div className="kpi-v">{benchmark.summary.real_html_backed_cases} real / {benchmark.summary.synthetic_fixture_cases} synth</div>
-              <div className="kpi-l">Fixture Provenance</div>
-            </div>
-          </div>
+          {navTab === "benchmark" && benchmark && (
+            <section className="card">
+              <h2>28-Case Local Fixture Evaluation Benchmark</h2>
+              <p className="muted small" style={{ marginBottom: "1rem" }}>
+                {benchmark.summary.data_provenance_note}
+              </p>
+              <div className="kpi-row">
+                <div className="kpi ok">
+                  <div className="kpi-v">
+                    {benchmark.summary.cases_passed}/{benchmark.summary.restaurants_evaluated}
+                  </div>
+                  <div className="kpi-l">Pass Rate ({benchmark.summary.pass_rate_pct}%)</div>
+                </div>
+                <div className="kpi ok">
+                  <div className="kpi-v">{benchmark.summary.wrong_merges}</div>
+                  <div className="kpi-l">Wrong Merges</div>
+                </div>
+                <div className="kpi ok">
+                  <div className="kpi-v">{benchmark.summary.wrong_prices}</div>
+                  <div className="kpi-l">Price Mismatches</div>
+                </div>
+                <div className="kpi warn">
+                  <div className="kpi-v">
+                    {benchmark.summary.actual_cross_branch_rejections}/{benchmark.summary.expected_cross_branch_rejections}
+                  </div>
+                  <div className="kpi-l">
+                    Cross-Branch Rejected ({benchmark.summary.cross_branch_rejection_rate_pct}%)
+                  </div>
+                </div>
+                <div className="kpi err">
+                  <div className="kpi-v">
+                    {benchmark.summary.actual_abstentions}/{benchmark.summary.expected_abstentions}
+                  </div>
+                  <div className="kpi-l">Conflicts Abstained ({benchmark.summary.abstention_rate_pct}%)</div>
+                </div>
+                <div className="kpi accent">
+                  <div className="kpi-v">
+                    {benchmark.summary.real_html_backed_cases} real / {benchmark.summary.synthetic_fixture_cases} synth
+                  </div>
+                  <div className="kpi-l">Fixture Provenance</div>
+                </div>
+              </div>
 
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Restaurant</th>
-                  <th>Category</th>
-                  <th>Fixture Origin</th>
-                  <th>Status</th>
-                  <th>Items</th>
-                  <th>Rejected Branches</th>
-                  <th>Abstentions</th>
-                  <th>Synthetic Markup Delta</th>
-                  <th>Stale Preserved</th>
-                  <th>Result</th>
-                </tr>
-              </thead>
-              <tbody>
-                {benchmark.cases.map((c) => (
-                  <tr
-                    key={c.id}
-                    className="clickable"
-                    onClick={() => {
-                      setSelectedPlaceId(c.google_place_id);
-                      setNavTab("playground");
-                    }}
-                  >
-                    <td><strong>{c.restaurant}</strong></td>
-                    <td><code>{c.category}</code></td>
-                    <td><code>{c.fixture_origin}</code></td>
-                    <td><code>{c.menu_status}</code></td>
-                    <td>{c.item_count}</td>
-                    <td>{c.rejected_sources}</td>
-                    <td>{c.conflicts_abstained}</td>
-                    <td>{c.synthetic_delivery_markup_pct != null ? `+${c.synthetic_delivery_markup_pct}%` : "—"}</td>
-                    <td>{c.stale_preserved}</td>
-                    <td><span className="badge ok">{c.passed ? "PASS" : "FAIL"}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Restaurant</th>
+                      <th>Category</th>
+                      <th>Fixture Origin</th>
+                      <th>Status</th>
+                      <th>Items</th>
+                      <th>Rejected Branches</th>
+                      <th>Abstentions</th>
+                      <th>Synthetic Markup Delta</th>
+                      <th>Stale Preserved</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {benchmark.cases.map((c) => (
+                      <tr
+                        key={c.id}
+                        className="clickable"
+                        onClick={() => {
+                          setSelectedPlaceId(c.google_place_id);
+                          setNavTab("playground");
+                        }}
+                      >
+                        <td>
+                          <strong>{c.restaurant}</strong>
+                        </td>
+                        <td>
+                          <code>{c.category}</code>
+                        </td>
+                        <td>
+                          <code>{c.fixture_origin}</code>
+                        </td>
+                        <td>
+                          <code>{c.menu_status}</code>
+                        </td>
+                        <td className="tabular">{c.item_count}</td>
+                        <td className="tabular">{c.rejected_sources}</td>
+                        <td className="tabular">{c.conflicts_abstained}</td>
+                        <td className="tabular">
+                          {c.synthetic_delivery_markup_pct != null ? `+${c.synthetic_delivery_markup_pct}%` : "—"}
+                        </td>
+                        <td className="tabular">{c.stale_preserved}</td>
+                        <td>
+                          <span className="badge ok">{c.passed ? "PASS" : "FAIL"}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
-      {navTab === "kg_parser" && (
-        <section className="card kg-grid">
-          <div>
-            <h2>Layer A: Deterministic Ruby Google KG Menu HTML Parser</h2>
-            <p className="muted small">
-              Parses raw Google Knowledge Graph menu HTML across all 4 states from #1771 (`single_menu`, `multiple_menus`, `highlights_only`, `no_data`).
-            </p>
-            <textarea rows={18} value={kgInput} onChange={(e) => setKgInput(e.target.value)} spellCheck={false} />
-            <button type="button" className="btn-primary" disabled={busy} onClick={handleParseKg}>
-              Parse KG HTML via Ruby/Nokogiri
-            </button>
-          </div>
-          <div>
-            <h2>Parsed JSON Output</h2>
-            <pre className="json-view">
-              {kgOutput ? JSON.stringify(kgOutput, null, 2) : "Click 'Parse KG HTML via Ruby/Nokogiri' to inspect output."}
-            </pre>
-          </div>
-        </section>
-      )}
-    </div>
+          {navTab === "kg_parser" && (
+            <section className="card kg-grid">
+              <div>
+                <h2>Layer A: Ruby Google KG Menu HTML Parser</h2>
+                <p className="muted small">
+                  Parses raw Google Knowledge Graph menu HTML across all 4 states from #1771 (<code>single_menu</code>,{" "}
+                  <code>multiple_menus</code>, <code>highlights_only</code>, <code>no_data</code>).
+                </p>
+                <textarea rows={18} value={kgInput} onChange={(e) => setKgInput(e.target.value)} spellCheck={false} />
+                <button type="button" className="btn-primary" disabled={busy} onClick={handleParseKg}>
+                  {busy ? <RefreshCw size={13} className="spin" /> : <Code2 size={13} />}
+                  Parse KG HTML via Ruby/Nokogiri
+                </button>
+              </div>
+              <div>
+                <h2>Parsed JSON Output</h2>
+                <div className="json-wrap">
+                  {kgOutput && (
+                    <button
+                      type="button"
+                      className="btn-ghost json-copy"
+                      onClick={() => copyText("kg_json", JSON.stringify(kgOutput, null, 2))}
+                    >
+                      {copiedKey === "kg_json" ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedKey === "kg_json" ? "Copied" : "Copy"}
+                    </button>
+                  )}
+                  <pre className="json-view">
+                    {kgOutput
+                      ? JSON.stringify(kgOutput, null, 2)
+                      : "Click 'Parse KG HTML via Ruby/Nokogiri' to inspect output."}
+                  </pre>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
