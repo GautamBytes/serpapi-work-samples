@@ -336,7 +336,9 @@ export default function App() {
 
                     <div className="kpi-row">
                       <div className="kpi">
-                        <div className="kpi-v">{canonical.menu_status}</div>
+                        <div className="kpi-v status-val" title={canonical.menu_status}>
+                          {canonical.menu_status}
+                        </div>
                         <div className="kpi-l">Menu Status</div>
                       </div>
                       <div className="kpi ok">
@@ -626,7 +628,11 @@ export default function App() {
                           <code>{c.category}</code>
                         </td>
                         <td>
-                          <code>{c.fixture_origin}</code>
+                          <code title={c.fixture_origin}>
+                            {c.fixture_origin === "real_downloaded_html_with_synthetic_overlays"
+                              ? "real HTML + synth"
+                              : "synthetic"}
+                          </code>
                         </td>
                         <td>
                           <code>{c.menu_status}</code>

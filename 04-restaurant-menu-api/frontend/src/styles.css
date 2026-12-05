@@ -557,6 +557,8 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
+  min-width: 0;
+  overflow: hidden;
   transition: border-color 0.16s var(--ease-out), transform 0.16s var(--ease-out);
 }
 
@@ -572,12 +574,21 @@ button:disabled {
 .kpi.stale .kpi-v { color: var(--stale); }
 
 .kpi-v {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-v.status-val {
+  font-size: 13px;
+  font-family: var(--font-mono);
+  letter-spacing: -0.01em;
 }
 
 .kpi-l {
@@ -915,8 +926,9 @@ table {
 th,
 td {
   text-align: left;
-  padding: 10px 12px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--border);
+  font-size: 12px;
 }
 
 tbody tr:last-child td {

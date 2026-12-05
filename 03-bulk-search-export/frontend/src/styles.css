@@ -358,8 +358,8 @@ pre,
 /* Layout grid */
 .grid {
   display: grid;
-  grid-template-columns: 396px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 356px minmax(0, 1fr);
+  gap: 18px;
   align-items: start;
 }
 
@@ -811,9 +811,10 @@ table {
 th,
 td {
   text-align: left;
-  padding: 10px 12px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+  font-size: 12px;
 }
 
 tbody tr:last-child td {
@@ -841,6 +842,15 @@ td a {
   color: var(--accent-soft);
   text-decoration: none;
   transition: color 0.14s var(--ease-out);
+}
+
+.search-id-link {
+  display: inline-block;
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 td a:hover {

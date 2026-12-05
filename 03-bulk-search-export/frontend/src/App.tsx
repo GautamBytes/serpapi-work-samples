@@ -672,7 +672,13 @@ export default function App() {
                                 </td>
                                 <td>
                                   {r.serpapi_search_id ? (
-                                    <a href={r.serpapi_inspect_url || "#"} target="_blank" rel="noreferrer">
+                                    <a
+                                      href={r.serpapi_inspect_url || "#"}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="search-id-link"
+                                      title={r.serpapi_search_id}
+                                    >
                                       <code>{r.serpapi_search_id}</code>
                                     </a>
                                   ) : (
