@@ -1,5 +1,7 @@
 # SerpApi Work Samples
 
+[Watch the 2:11 demo](https://drive.google.com/file/d/1c9GkyLESaiaIfCZ8h5JZvTMm1_w-49Tr/view)
+
 I put together four small projects around SerpApi's codebase and public roadmap before reaching out: two fixes for SerpApi's Ruby HTML parser challenges, plus two working Rails 8 + React prototypes based on open customer requests.
 
 Everything runs locally with zero live API calls required (fixtures, controlled local HTTP stubs, and Docker configs included). All four test suites pass (**116 RSpec examples, 0 failures**), and both prototypes were also smoke-tested end-to-end against live `serpapi.com` using a free account.
@@ -51,3 +53,15 @@ Requires Ruby 4.0+ and Node 22+ (for the two React UIs).
 ```
 
 Each prototype folder also has its own short README with local dev and Docker commands.
+
+## Visual replay of both parsers
+
+With the first parser's bundle installed, build one local page from both archived inputs.
+
+```sh
+(cd 01-google-weather-organic-conflict && bundle exec ruby ../replay/build.rb ../parser-replay.html)
+```
+
+Open `parser-replay.html`. Each tab shows selected source fields alongside the parser output. The replay precomputes the results and omits binary thumbnails. The original HTML never runs in the browser. Use each parser’s `bin/parse` for the full record.
+
+In Bulk Search, **Run recovery demo** runs a simulated interruption. **Show recovered row** filters by the original row ID. In Restaurant Menu, **Simulate outage** preserves previously seen data and **Price conflict** demonstrates competing sources. Both demos default to local data.

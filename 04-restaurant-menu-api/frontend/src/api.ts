@@ -66,6 +66,7 @@ export interface CanonicalMenuResponse {
       source: string;
       source_url?: string;
       price_context: string;
+      freshness?: "fresh" | "stale";
       identity_confidence: number;
       identity_reasons: string[];
     }>;
@@ -128,7 +129,7 @@ async function fetchJson<T>(
   url: string,
   init: RequestInit = {},
   apiKey?: string,
-  operatorToken?: string
+  operatorToken?: string,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -150,18 +151,20 @@ export function fetchMenu(
   placeId: string,
   mode: "fixture" | "live" = "fixture",
   apiKey?: string,
-  operatorToken?: string
+  operatorToken?: string,
 ) {
   return fetchJson<CanonicalMenuResponse>(
     `/api/v1/menus/${encodeURIComponent(placeId)}?mode=${mode}`,
     {},
     apiKey,
-    operatorToken
+    operatorToken,
   );
 }
 
 export function triggerPartialRefresh(placeId: string) {
-  return fetchJson<CanonicalMenuResponse>(`/api/v1/menus/${encodeURIComponent(placeId)}/refresh`, { method: "POST" });
+  return fetchJson<CanonicalMenuResponse>(`/api/v1/menus/${encodeURIComponent(placeId)}/refresh`, {
+    method: "POST",
+  });
 }
 
 export function fetchBenchmark() {

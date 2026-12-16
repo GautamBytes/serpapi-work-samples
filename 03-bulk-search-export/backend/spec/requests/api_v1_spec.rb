@@ -46,6 +46,9 @@ RSpec.describe "API v1 Bulk Search & Export", type: :request do
     expect(crash_body.dig("batch", "counts", "succeeded")).to eq(3)
     expect(crash_body.dig("batch", "counts", "needs_review")).to eq(1)
 
+    get "/api/v1/batches/#{batch_id}/rows", params: { q: "cust_2" }
+    expect(JSON.parse(response.body)["rows"].map { |r| r["caller_row_id"] }).to eq(["cust_2"])
+
     get "/api/v1/batches/#{batch_id}/rows", params: { status: "needs_review" }
     expect(response).to have_http_status(:ok)
     rows_body = JSON.parse(response.body)

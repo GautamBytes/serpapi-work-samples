@@ -36,12 +36,12 @@ module Exports
       rel = rel.where(status: @filters["status"].split(",")) if @filters["status"].present?
       rel = rel.where(engine: @filters["engine"].split(",")) if @filters["engine"].present?
       if @filters["q"].present?
-        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@filters['q'].downcase)}%"
-        rel = rel.where("LOWER(query) LIKE ? OR LOWER(caller_row_id) LIKE ?", pattern, pattern)
+        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@filters['q'].downcase, "!")}%"
+        rel = rel.where("LOWER(query) LIKE ? ESCAPE '!' OR LOWER(caller_row_id) LIKE ? ESCAPE '!'", pattern, pattern)
       end
       if @filters["location"].present?
-        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@filters['location'].downcase)}%"
-        rel = rel.where("LOWER(location) LIKE ?", pattern)
+        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@filters['location'].downcase, "!")}%"
+        rel = rel.where("LOWER(location) LIKE ? ESCAPE '!'", pattern)
       end
       if @filters["created_after"].present?
         rel = rel.where("created_at >= ?", Time.iso8601(@filters["created_after"]))
